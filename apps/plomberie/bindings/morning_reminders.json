@@ -1,0 +1,9 @@
+{
+  "action": "prepare_quote_reminders",
+  "cron": "0 8 * * *",
+  "enabled": true,
+  "input": {},
+  "name": "morning_reminders",
+  "timezone": "Europe/Paris",
+  "type": "schedule"
+}

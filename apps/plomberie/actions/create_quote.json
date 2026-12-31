@@ -1,0 +1,8 @@
+{
+  "description": "Ouvrir un devis brouillon pour un client.",
+  "name": "create_quote",
+  "parameters": {
+    "customerId": "string",
+    "title": "string"
+  }
+}

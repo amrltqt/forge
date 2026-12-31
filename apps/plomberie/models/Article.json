@@ -1,0 +1,10 @@
+{
+  "fields": {
+    "label": "string",
+    "sku": "string",
+    "unit": "string",
+    "unitPriceCents": "integer",
+    "vatBps": "integer"
+  },
+  "name": "Article"
+}

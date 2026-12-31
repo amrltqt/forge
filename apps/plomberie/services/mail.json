@@ -1,0 +1,7 @@
+{
+  "enabled": true,
+  "from": "devis@example.org",
+  "name": "mail",
+  "provider": "preview",
+  "type": "email"
+}

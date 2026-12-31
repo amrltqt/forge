@@ -1,0 +1,7 @@
+{
+  "action": "send_quote_reminder",
+  "enabled": true,
+  "event": "model.QuoteReminder.created",
+  "name": "on_reminder_created",
+  "type": "event"
+}

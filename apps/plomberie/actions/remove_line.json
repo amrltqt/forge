@@ -1,0 +1,7 @@
+{
+  "description": "Supprimer une ligne d’un devis brouillon.",
+  "name": "remove_line",
+  "parameters": {
+    "lineId": "string"
+  }
+}

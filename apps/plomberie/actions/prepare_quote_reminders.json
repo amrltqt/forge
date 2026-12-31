@@ -1,0 +1,5 @@
+{
+  "description": "Créer une tâche locale par devis en attente et par jour, sans envoyer de message.",
+  "name": "prepare_quote_reminders",
+  "parameters": {}
+}

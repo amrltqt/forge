@@ -1,0 +1,5 @@
+{
+  "description": "Historiser les changements de statut d’un devis.",
+  "name": "record_quote_status",
+  "parameters": {}
+}

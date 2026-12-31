@@ -1,0 +1,7 @@
+{
+  "description": "Lister les devis d’un client avec leur montant TTC en centimes.",
+  "name": "customer_quotes",
+  "parameters": {
+    "customerId": "string"
+  }
+}

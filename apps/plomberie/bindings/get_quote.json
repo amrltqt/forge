@@ -1,0 +1,6 @@
+{
+  "action": "get_quote",
+  "enabled": true,
+  "name": "get_quote",
+  "type": "mcp"
+}

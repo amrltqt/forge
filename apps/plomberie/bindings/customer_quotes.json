@@ -1,0 +1,6 @@
+{
+  "action": "customer_quotes",
+  "enabled": true,
+  "name": "customer_quotes",
+  "type": "mcp"
+}

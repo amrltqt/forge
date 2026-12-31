@@ -1,0 +1,9 @@
+{
+  "description": "Créer une intervention à planifier pour le devis accepté.",
+  "name": "plan_intervention",
+  "parameters": {
+    "customerId": "string",
+    "quoteId": "string",
+    "totalCents": "integer"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "description": "Ajouter un article à un brouillon avec une quantité entière positive. Remise HT en % (0 à 100, deux décimales). Par défaut, quantité 1 et remise 0 %.",
+  "name": "add_line",
+  "parameters": {
+    "articleId": "string",
+    "discountPercent": {
+      "$default": 0,
+      "type": "number"
+    },
+    "quantity": {
+      "$default": 1,
+      "type": "integer"
+    },
+    "quoteId": "string"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "fields": {
+    "day": "string",
+    "messageId": "string?",
+    "quoteId": "string",
+    "status": "string"
+  },
+  "name": "QuoteReminder"
+}

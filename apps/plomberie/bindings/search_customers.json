@@ -1,0 +1,6 @@
+{
+  "action": "search_customers",
+  "enabled": true,
+  "name": "search_customers",
+  "type": "mcp"
+}

@@ -1,0 +1,6 @@
+{
+  "action": "catalog",
+  "enabled": true,
+  "name": "catalog",
+  "type": "mcp"
+}

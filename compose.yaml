@@ -1,0 +1,51 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        chown postgres:postgres /credentials
+        cp /runhook-init.sh /docker-entrypoint-initdb.d/runhook.sh
+        chmod 644 /docker-entrypoint-initdb.d/runhook.sh
+        export POSTGRES_PASSWORD=$$(cat /proc/sys/kernel/random/uuid)
+        exec docker-entrypoint.sh postgres
+    volumes:
+      - data:/var/lib/postgresql/data
+      - credentials:/credentials
+    configs:
+      - source: init
+        target: /runhook-init.sh
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /credentials/production && pg_isready -h 127.0.0.1 -U postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  forge:
+    build: .
+    command: ["deno", "task", "forge", "all"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      RUNHOOK_DOCKER: "1"
+    volumes:
+      - credentials:/credentials:ro
+      - ${RUNHOOK_FORGE_DIR:-./target/forge}:/app/target/forge
+    ports:
+      - "127.0.0.1:18790:18790"
+      - "127.0.0.1:18791:18791"
+      - "127.0.0.1:18792:18792"
+    healthcheck:
+      test: ["CMD", "deno", "eval", "for(const port of [18790,18791,18792]) await (await fetch('http://127.0.0.1:'+port)).body?.cancel()"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+configs:
+  init:
+    file: ./scripts/init-postgres.sh
+volumes:
+  data:
+  credentials:

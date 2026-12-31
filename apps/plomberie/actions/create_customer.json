@@ -1,0 +1,9 @@
+{
+  "description": "Créer un client avec nom, e-mail et adresse.",
+  "name": "create_customer",
+  "parameters": {
+    "address": "string",
+    "email": "string",
+    "name": "string"
+  }
+}
