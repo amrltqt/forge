@@ -1,9 +1,0 @@
-{
-  "description": "Un devis vient d’être accepté.",
-  "name": "quote.accepted",
-  "parameters": {
-    "customerId": "string",
-    "quoteId": "string",
-    "totalCents": "integer"
-  }
-}

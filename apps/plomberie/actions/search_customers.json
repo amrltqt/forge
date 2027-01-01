@@ -1,7 +1,0 @@
-{
-  "description": "Rechercher par nom, e-mail ou adresse. Chaîne vide pour tous.",
-  "name": "search_customers",
-  "parameters": {
-    "query": "string"
-  }
-}

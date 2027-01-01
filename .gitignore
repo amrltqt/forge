@@ -1,5 +1,5 @@
-runhook.db
-/target
-
-*.dump
 .env
+.DS_Store
+/target
+*.dump
+*.db

@@ -11,13 +11,18 @@ async function database(test) {
   const root = postgres(url, { onnotice() {} });
   await root`create schema ${root(schema)}`;
   async function start(run) {
-    const sql = postgres(url, { max: 1, connection: { search_path: schema }, onnotice() {} });
+    const sql = postgres(url, {
+      max: 1,
+      prepare: false,
+      connection: { search_path: schema },
+      onnotice() {},
+    });
     try {
       const handle = await forge(sql, "admin", "user");
       const server = Deno.serve({ hostname: "127.0.0.1", port: 0, onListen() {} }, handle);
       const origin = "http://127.0.0.1:" + server.addr.port;
       const clients = [];
-      async function open(admin = false) {
+      const open = async (admin = false) => {
         const client = await connect(
           origin,
           admin ? "/mcp/sse" : "/mcp/business/sse",
@@ -25,7 +30,7 @@ async function database(test) {
         );
         clients.push(client);
         return client;
-      }
+      };
       try {
         await run(await open(true), await open(), open, sql, origin);
       } finally {
@@ -152,3 +157,97 @@ Deno.test("MCP creates quotes, installs payments live, restarts and replays with
     })
   );
 });
+
+Deno.test("Changes are atomic, idempotent and reject a stale parent", () =>
+  database(async (start) => {
+    await start(async (admin, user, open, sql) => {
+      const push = (change) => admin.call("changes.push", change);
+      const broken = action("broken", {}, "export function run(,,");
+      await assert.rejects(
+        push({ ...quotes, operations: [...quotes.operations, broken] }),
+        /operations\[2\]/,
+      );
+      assert.equal((await sql`select to_regclass('"Quote"') as name`)[0].name, null);
+      assert.deepEqual(await admin.call("changes.list"), []);
+      assert.deepEqual(await user.tools(), []);
+      assert.equal(user.changes(), 0);
+      assert.deepEqual(await push(quotes), { id: quotes.id });
+      assert.deepEqual(await push(quotes), { id: quotes.id });
+      await assert.rejects(push({ ...quotes, operations: [broken] }), /already used/);
+      const quote = await user.call("create_quote", { totalCents: 100 });
+      const add = (fields) => ({
+        id: "extend",
+        parent: quotes.id,
+        operations: [{ op: "model.put", name: "Quote", fields }],
+      });
+      await assert.rejects(push(add({ totalCents: "string" })), /Cannot change/);
+      await assert.rejects(push(add({ totalCents: "integer", note: "string" })), /optional/);
+      const extend = add({ totalCents: "integer", note: "string?" });
+      await push(extend);
+      assert.equal((await user.call("create_quote", { totalCents: 200 })).note, null);
+      assert.equal((await sql`select * from "Quote" where id=${quote.id}`)[0].totalCents, 100);
+      const other = await open(true);
+      const results = await Promise.allSettled(
+        [admin, other].map((c, i) =>
+          c.call("changes.push", { ...payments, id: "attempt" + i, parent: "extend" })
+        ),
+      );
+      assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
+      assert.match(results.find((r) => r.status === "rejected").reason.message, /Stale parent/);
+      assert.equal((await admin.call("changes.list")).length, 3);
+    });
+    await start(async (admin) => {
+      await admin.call("changes.push", quotes);
+      assert.equal((await admin.call("changes.list")).length, 3);
+    });
+  }));
+
+Deno.test("MCP access, private composition, isolation, rollback and revocation", () =>
+  database((start) =>
+    start(async (admin, user, _open, sql, origin) => {
+      for (
+        const [path, token] of [["/mcp/sse", "user"], ["/mcp/business/sse", "admin"], [
+          "/mcp/sse",
+          "",
+        ]]
+      ) {
+        const response = await fetch(origin + path, {
+          headers: { authorization: "Bearer " + token },
+        });
+        await response.body?.cancel();
+        assert.equal(response.status, 401);
+      }
+      await assert.rejects(forge(sql, "same", "same"), /distinct/);
+      await assert.rejects(user.call("changes.push", quotes), /Unknown tool/);
+      const hidden = { ...quotes.operations[1], exposed: false };
+      const wrapped = action(
+        "wrapped",
+        { mode: "string" },
+        `export async function run({actions,input}){
+    await actions.create_quote({totalCents:123});
+    if(input.mode==="timeout") await new Promise(()=>{});
+    if(input.mode==="error") throw Error("cancelled");
+    if(input.mode==="env") return Deno.env.get("TEST_DATABASE_URL");
+    return "done";
+  }`,
+      );
+      await admin.call("changes.push", {
+        ...quotes,
+        operations: [quotes.operations[0], hidden, wrapped],
+      });
+      assert.deepEqual(await user.tools(), ["wrapped"]);
+      assert.deepEqual(await admin.call("app.describe", { name: "wrapped" }), wrapped);
+      await assert.rejects(user.call("create_quote", { totalCents: 1 }), /Unknown tool/);
+      await assert.rejects(user.call("wrapped", { mode: 1 }), /Expected string/);
+      await assert.rejects(user.call("wrapped", { mode: "error" }), /cancelled/);
+      await assert.rejects(user.call("wrapped", { mode: "env" }), /env access/);
+      await assert.rejects(user.call("wrapped", { mode: "timeout" }), /timeout/);
+      assert.equal((await sql`select * from "Quote"`).length, 0);
+      assert.equal(await user.call("wrapped", { mode: "ok" }), "done");
+      assert.equal((await sql`select * from "Quote"`).length, 1);
+      const { exposed: _exposed, ...revoke } = wrapped;
+      await admin.call("changes.push", { id: "private", parent: quotes.id, operations: [revoke] });
+      assert.deepEqual(await user.tools(), []);
+      await assert.rejects(user.call("wrapped", { mode: "ok" }), /Unknown tool/);
+    })
+  ));

@@ -1,8 +1,0 @@
-{
-  "description": "Changer uniquement le statut local : draft → sent → accepted ou rejected. Aucun envoi.",
-  "name": "set_quote_status",
-  "parameters": {
-    "quoteId": "string",
-    "status": "string"
-  }
-}

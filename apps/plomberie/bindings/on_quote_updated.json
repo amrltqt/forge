@@ -1,7 +1,0 @@
-{
-  "action": "record_quote_status",
-  "enabled": true,
-  "event": "model.Quote.updated",
-  "name": "on_quote_updated",
-  "type": "event"
-}

@@ -1,5 +1,0 @@
-{
-  "description": "Préparer une relance pour un devis toujours en attente.",
-  "name": "send_quote_reminder",
-  "parameters": {}
-}
