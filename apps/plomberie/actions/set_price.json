@@ -1,8 +1,0 @@
-{
-  "description": "Modifier le prix HT en centimes pour les futures lignes.",
-  "name": "set_price",
-  "parameters": {
-    "articleId": "string",
-    "unitPriceCents": "integer"
-  }
-}

@@ -1,7 +1,0 @@
-{
-  "description": "Lire le devis détaillé, client, lignes et totaux HT, TVA et TTC en centimes.",
-  "name": "get_quote",
-  "parameters": {
-    "quoteId": "string"
-  }
-}

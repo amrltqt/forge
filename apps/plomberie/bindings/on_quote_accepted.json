@@ -1,7 +1,0 @@
-{
-  "action": "plan_intervention",
-  "enabled": true,
-  "event": "quote.accepted",
-  "name": "on_quote_accepted",
-  "type": "event"
-}

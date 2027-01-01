@@ -1,8 +1,0 @@
-{
-  "fields": {
-    "address": "string",
-    "email": "string",
-    "name": "string"
-  },
-  "name": "Customer"
-}

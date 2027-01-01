@@ -1,6 +1,0 @@
-{
-  "action": "create_quote_with_lines",
-  "enabled": true,
-  "name": "create_quote_with_lines",
-  "type": "mcp"
-}

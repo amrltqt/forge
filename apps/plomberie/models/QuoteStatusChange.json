@@ -1,9 +1,0 @@
-{
-  "fields": {
-    "current": "string",
-    "deliveryId": "string",
-    "previous": "string",
-    "quoteId": "string"
-  },
-  "name": "QuoteStatusChange"
-}

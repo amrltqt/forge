@@ -5,7 +5,7 @@ export async function connect(origin, path, token) {
   const stream = await fetch(origin + path, { headers, redirect: "error" });
   assert.equal(stream.status, 200);
   const reader = stream.body.pipeThrough(new TextDecoderStream()).getReader();
-  let buffer = "", seq = 0;
+  let buffer = "", seq = 0, changes = 0;
   async function event(type) {
     for (;;) {
       while (!buffer.includes("\n\n")) {
@@ -34,7 +34,10 @@ export async function connect(origin, path, token) {
     if (notify) return;
     for (;;) {
       const message = JSON.parse(await event("message"));
-      if (message.method === "notifications/tools/list_changed") continue;
+      if (message.method === "notifications/tools/list_changed") {
+        changes++;
+        continue;
+      }
       assert.equal(message.id, id);
       if (message.error) throw Error(message.error.message);
       return message.result;
@@ -53,5 +56,5 @@ export async function connect(origin, path, token) {
     clientInfo: { name: "forge", version: "1" },
   });
   await rpc("notifications/initialized", {}, true);
-  return { call, tools, hello, close: () => reader.cancel() };
+  return { call, tools, hello, changes: () => changes, close: () => reader.cancel() };
 }
