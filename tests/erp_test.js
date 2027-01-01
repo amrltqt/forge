@@ -1,0 +1,154 @@
+import { strict as assert } from "node:assert";
+import postgres from "postgres";
+import { forge } from "../src/main.ts";
+import { connect } from "./client.js";
+
+const url = Deno.env.get("TEST_DATABASE_URL");
+if (!url) throw Error("Set TEST_DATABASE_URL to a disposable PostgreSQL database");
+
+async function database(test) {
+  const schema = "test_" + crypto.randomUUID().replaceAll("-", "");
+  const root = postgres(url, { onnotice() {} });
+  await root`create schema ${root(schema)}`;
+  async function start(run) {
+    const sql = postgres(url, { max: 1, connection: { search_path: schema }, onnotice() {} });
+    try {
+      const handle = await forge(sql, "admin", "user");
+      const server = Deno.serve({ hostname: "127.0.0.1", port: 0, onListen() {} }, handle);
+      const origin = "http://127.0.0.1:" + server.addr.port;
+      const clients = [];
+      async function open(admin = false) {
+        const client = await connect(
+          origin,
+          admin ? "/mcp/sse" : "/mcp/business/sse",
+          admin ? "admin" : "user",
+        );
+        clients.push(client);
+        return client;
+      }
+      try {
+        await run(await open(true), await open(), open, sql, origin);
+      } finally {
+        await Promise.all(clients.map((c) => c.close()));
+        await server.shutdown();
+      }
+    } finally {
+      await sql.end();
+    }
+  }
+  try {
+    await test(start);
+  } finally {
+    await root`drop schema ${root(schema)} cascade`;
+    await root.end();
+  }
+}
+
+const action = (name, parameters, code, exposed = true) => ({
+  op: "action.put",
+  name,
+  description: name,
+  parameters,
+  code,
+  exposed,
+});
+const quotes = {
+  id: "001_devis",
+  parent: null,
+  operations: [
+    { op: "model.put", name: "Quote", fields: { totalCents: "integer" } },
+    action(
+      "create_quote",
+      { totalCents: "integer" },
+      `export async function run({ input, db }) {
+    if (input.totalCents <= 0) throw Error("Montant invalide");
+    return await db.Quote.create(input);
+  }`,
+    ),
+  ],
+};
+const payments = {
+  id: "002_acomptes",
+  parent: quotes.id,
+  operations: [
+    {
+      op: "model.put",
+      name: "Payment",
+      fields: { quoteId: { references: "Quote" }, amount: "integer" },
+    },
+    action(
+      "get_balance",
+      { quoteId: "string" },
+      `export async function run({input,db}) {
+    const quote = await db.Quote.get(input.quoteId);
+    const payments = await db.Payment.findMany(input);
+    return payments.reduce((sum, p) => sum - p.amount, quote.totalCents);
+  }`,
+    ),
+    action(
+      "register_payment",
+      { quoteId: "string", amount: "integer" },
+      `export async function run({input,db,actions}) {
+    const balance = await actions.get_balance({quoteId: input.quoteId});
+    if (input.amount <= 0 || input.amount > balance) throw Error("Montant invalide");
+    await db.Payment.create(input);
+    return balance - input.amount;
+  }`,
+    ),
+  ],
+};
+
+async function pay(user, id) {
+  const payment = (amount) => user.call("register_payment", { quoteId: id, amount });
+  assert.equal(await payment(20000), 30000);
+  assert.equal(await payment(10000), 20000);
+  await assert.rejects(payment(20100), /Montant invalide/);
+  assert.equal(await user.call("get_balance", { quoteId: id }), 20000);
+}
+Deno.test("MCP creates quotes, installs payments live, restarts and replays without data", async () => {
+  let id, history, app;
+  await database(async (start) => {
+    await start(async (admin, user, _open, sql) => {
+      assert.deepEqual((await admin.tools()).sort(), [
+        "app.describe",
+        "changes.list",
+        "changes.push",
+      ]);
+      assert.deepEqual(await user.tools(), []);
+      await admin.call("changes.push", quotes);
+      ({ id } = await user.call("create_quote", { totalCents: 50000 }));
+      await admin.call("changes.push", payments);
+      assert.deepEqual((await user.tools()).sort(), [
+        "create_quote",
+        "get_balance",
+        "register_payment",
+      ]);
+      assert.equal(user.changes(), 2);
+      await pay(user, id);
+      assert.equal((await sql`select * from "Payment"`).length, 2);
+      app = await admin.call("app.describe");
+      history = await admin.call("changes.list");
+      assert.deepEqual(history, [quotes, payments]);
+      assert.deepEqual(await admin.call("changes.list", { after: quotes.id }), [payments]);
+    });
+    await start(async (admin, user, open) => {
+      assert.deepEqual(await admin.call("app.describe"), app);
+      assert.equal(await user.call("get_balance", { quoteId: id }), 20000);
+      const other = await open();
+      const results = await Promise.allSettled(
+        [user, other].map((c) => c.call("register_payment", { quoteId: id, amount: 15000 })),
+      );
+      assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
+      assert.equal(await user.call("get_balance", { quoteId: id }), 5000);
+    });
+  });
+  await database((start) =>
+    start(async (admin, user, _open, sql) => {
+      for (const change of history) await admin.call("changes.push", change);
+      assert.deepEqual(await admin.call("app.describe"), app);
+      assert.equal((await sql`select * from "Quote"`).length, 0);
+      assert.equal((await sql`select * from "Payment"`).length, 0);
+      await pay(user, (await user.call("create_quote", { totalCents: 50000 })).id);
+    })
+  );
+});
