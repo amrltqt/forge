@@ -1,108 +1,84 @@
-import { executeSql } from "./sql.ts";
-import { staging } from "./environment.ts";
-import { sendMail } from "./services.ts";
-import { executeDb, type ModelChange } from "./models.ts";
-type WorkerResponse = {
-  id: string;
-  ok: boolean;
-  response?: {
-    status: number;
-    headers: Record<string, string>;
-    body: string;
-  };
-  error?: string;
-  errorStack?: string;
-};
+import type { Invocation, WorkerMessage } from "./worker.ts";
 
-const timeoutMs = Number(Deno.env.get("RUNHOOK_TIMEOUT_MS") ?? "1500");
-const netAllowlist = (Deno.env.get("RUNHOOK_NET_ALLOWLIST") ?? "")
-  .split(",")
-  .map((v) => v.trim())
-  .filter(Boolean);
-export async function runFunction(
-  code: string,
-  ctx: unknown,
-  requestId: string,
-  resolveAction?: (name: string, input: unknown) => { code: string; input: unknown },
-  emit?: (name: string, input: unknown) => string,
-  onChange?: (change: ModelChange) => void,
-  isolated?: "check" | "migration",
-): Promise<{
-  status: number;
-  headers: Record<string, string>;
-  body: string;
-}> {
-  const mode = isolated ?? (resolveAction ? "action" : "webhook");
-  const worker = new Worker(new URL("./worker.ts", import.meta.url).href, {
+type Resolve = (name: string, input: unknown) => { code: string; input: Record<string, unknown> };
+type Database = (model: string, method: string, args: unknown[]) => Promise<unknown>;
+
+export async function checkCode(code: string): Promise<void> {
+  await execute({ code });
+}
+
+export function runAction(
+  name: string,
+  input: Record<string, unknown>,
+  resolve: Resolve,
+  db: Database,
+): Promise<unknown> {
+  return execute({ name, input }, { resolve, db });
+}
+
+async function execute(invocation: Invocation, host?: { resolve: Resolve; db: Database }) {
+  const worker = new Worker(new URL("./worker.ts", import.meta.url), {
     type: "module",
-    deno: {
-      permissions: {
-        net: staging || mode !== "webhook" ? false : netAllowlist.length > 0 ? netAllowlist : true,
-        read: false,
-        write: false,
-        env: false,
-        run: false,
-        ffi: false,
-      },
-    },
+    deno: { permissions: "none" },
   });
+  const { port1, port2 } = new MessageChannel();
+  const result = Promise.withResolvers<unknown>();
+  const deadline = performance.now() + 1500;
+  let active = true;
+  const timeout = () => result.reject(new Error("execution timeout"));
+  const timer = setTimeout(timeout, 1500);
 
-  const channel = resolveAction ? new MessageChannel() : undefined;
-  if (channel && resolveAction) {
-    channel.port1.onmessage = ({ data }) => {
+  try {
+    worker.onerror = (event) => {
+      event.preventDefault();
+      result.reject(new Error(event.message));
+    };
+    port1.onmessage = async ({ data }) => {
+      if (!active) return;
+      if (performance.now() >= deadline) return timeout();
+
+      let message: WorkerMessage;
       try {
-        const value = Object.hasOwn(data, "sql")
-          ? executeSql(data.sql, data.values)
-          : Object.hasOwn(data, "service")
-          ? sendMail(data.service, data.input)
-          : Object.hasOwn(data, "emit") && emit
-          ? emit(data.emit, data.input)
-          : data.action !== undefined
-          ? resolveAction(data.action, data.input)
-          : executeDb(data, onChange);
-        channel.port1.postMessage({ id: data.id, value });
+        message = JSON.parse(data);
+        if (!message || typeof message !== "object") throw new Error("Invalid worker message");
       } catch (error) {
-        channel.port1.postMessage({
-          id: data?.id,
+        return result.reject(error);
+      }
+      if ("result" in message) return result.resolve(message.result);
+      if ("error" in message) return result.reject(new Error(message.error));
+
+      let reply: string;
+      try {
+        if (!host) throw new Error("Host calls are unavailable during code validation");
+        if ("name" in message) {
+          if (typeof message.name !== "string") throw new Error("Invalid action name");
+          reply = JSON.stringify({
+            id: message.id,
+            value: host.resolve(message.name, message.input),
+          });
+        } else {
+          const { model, method, args } = message;
+          if (
+            typeof model !== "string" || !["get", "create", "findMany"].includes(method) ||
+            !Array.isArray(args)
+          ) throw new Error("Invalid db call");
+          const value = await host.db(model, method, args);
+          reply = JSON.stringify({ id: message.id, value: value ?? null });
+        }
+      } catch (error) {
+        reply = JSON.stringify({
+          id: message.id,
           error: error instanceof Error ? error.message : String(error),
         });
       }
+      if (active) port1.postMessage(reply);
     };
-  }
-  const result = await new Promise<WorkerResponse>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      worker.terminate();
-      reject(new Error("execution timeout"));
-    }, timeoutMs);
-
-    worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
-      if (event.data?.id !== requestId) return;
-      clearTimeout(timer);
-      resolve(event.data);
-    };
-
-    worker.onerror = (event) => {
-      event.preventDefault();
-      clearTimeout(timer);
-      reject(new Error(event.message));
-    };
-
-    worker.postMessage(
-      { id: requestId, code, ctx, mode, port: channel?.port2 },
-      channel ? [channel.port2] : [],
-    );
-  }).finally(() => {
-    channel?.port1.close();
+    worker.postMessage({ invocation: JSON.stringify(invocation), port: port2 }, [port2]);
+    return await result.promise;
+  } finally {
+    active = false;
+    clearTimeout(timer);
+    port1.close();
     worker.terminate();
-  });
-
-  if (!result.ok) {
-    const err = new Error(result.error || "execution error");
-    if (result.errorStack) {
-      err.stack = result.errorStack;
-    }
-    throw err;
   }
-  if (!result.response) throw new Error("empty response");
-  return result.response;
 }
