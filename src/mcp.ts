@@ -35,6 +35,7 @@ export function mcp(
   businessToken: string,
   tools: (business: boolean) => object[],
   call: (business: boolean, name: string, args: unknown) => Promise<unknown>,
+  instructions?: string,
 ) {
   if (!adminToken || !businessToken || adminToken === businessToken) {
     throw new Error("MCP requires two distinct, non-empty Bearer tokens");
@@ -101,7 +102,12 @@ export function mcp(
     switch (method) {
       case "initialize":
         return rpcResult(id, {
-          protocolVersion: streamable ? "2025-06-18" : PROTOCOL_VERSION,
+          protocolVersion: streamable
+            ? (instructions && isRecord(params) && params.protocolVersion === "2025-11-25"
+              ? "2025-11-25"
+              : "2025-06-18")
+            : PROTOCOL_VERSION,
+          instructions: business ? instructions : undefined,
           serverInfo: { name: business ? "forge-business" : "forge-admin", version: "0.2.0" },
           capabilities: { tools: { listChanged: business } },
         });
@@ -120,7 +126,12 @@ export function mcp(
         try {
           const { arguments: args = {} } = params;
           const value = await call(business, params.name, args);
+          const tool = tools(business).find((t) => "name" in t && t.name === params.name);
+          const structuredContent = tool && "outputSchema" in tool
+            ? (Array.isArray(value) ? { result: value } : value)
+            : undefined;
           return rpcResult(id, {
+            structuredContent,
             content: [{ type: "text", text: JSON.stringify(value) ?? "null" }],
           });
         } catch (error) {

@@ -5,20 +5,38 @@ import { runAction } from "./runtime.ts";
 import { mcp } from "./mcp.ts";
 import page from "./index.html" with { type: "text" };
 
-export async function forge(sql: postgres.Sql, adminToken: string, businessToken: string) {
+type Extension = {
+  instructions: string;
+  snapshotReads?: string[];
+  tools: { name: string; inputSchema: object; outputSchema: object; annotations?: object }[];
+  validate(name: string, input: unknown): Record<string, unknown>;
+  call(tx: postgres.TransactionSql, name: string, input: unknown): Promise<unknown>;
+};
+
+export async function forge(
+  sql: postgres.Sql,
+  adminToken: string,
+  businessToken: string,
+  extension?: Extension,
+) {
+  const contracts = new Map(extension?.tools.map((tool) => [tool.name, tool]));
   const { models, actions, admin } = await registry(sql);
   function resolve(name: string, input: unknown) {
     const action = actions.get(name);
     if (!action) throw Error("Unknown action: " + name);
+    if (extension && contracts.has(name)) {
+      return { code: action.code, input: extension.validate(name, input) };
+    }
     validate(action.parameters, input);
     return { code: action.code, input };
   }
 
   function exposedActions() {
     return Array.from(actions.values()).filter((a) => a.exposed).map((a) => ({
+      ...contracts.get(a.name),
       name: a.name,
       description: a.description,
-      inputSchema: schema(a.parameters),
+      inputSchema: contracts.get(a.name)?.inputSchema ?? schema(a.parameters),
     }));
   }
 
@@ -30,7 +48,18 @@ export async function forge(sql: postgres.Sql, adminToken: string, businessToken
     (business) => business ? [...businessTools, ...exposedActions()] : adminTools,
     (business, name, args) => {
       const task = tail.then(async () => {
-        if (!business) return await admin(name, args, notify);
+        if (!business) {
+          const result = await admin(name, args, notify);
+          if (extension && name === "app.describe" && !("op" in result)) {
+            return {
+              ...result,
+              native: extension.tools,
+              nativeGuide:
+                "Call await native(name, input) in run({native, input}). Native calls share the transaction. Actions matching a native name use its input schema in place of parameters.",
+            };
+          }
+          return result;
+        }
         if (name === "actions.list") {
           object(args, []);
           return exposedActions();
@@ -45,11 +74,23 @@ export async function forge(sql: postgres.Sql, adminToken: string, businessToken
         }
         if (!actions.get(action)?.exposed) throw Error("Unknown tool");
         object(input);
-        return await sql.begin((tx) => runAction(action, input, resolve, database(tx, models)));
+        const isolation = extension?.snapshotReads?.includes(action)
+          ? "isolation level repeatable read, read only"
+          : "";
+        return await sql.begin(isolation, (tx) => {
+          const db = database(tx, models);
+          return runAction(action, input, resolve, (model, method, args) => {
+            if (model === "" && extension && contracts.has(method)) {
+              return extension.call(tx, method, extension.validate(method, args[0]));
+            }
+            return db(model, method, args);
+          });
+        });
       });
       tail = task.then(() => {}, () => {});
       return task;
     },
+    extension?.instructions,
   );
   // Share an outstanding probe if PostgreSQL is slow or unreachable.
   let probe: Promise<boolean> | undefined;

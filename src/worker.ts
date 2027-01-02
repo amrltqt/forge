@@ -88,8 +88,10 @@ function runAction(
         return (input: unknown = {}) => invoke(name, input, chain);
       },
     });
+    const native = (name: string, input: unknown) =>
+      request({ model: "", method: name, args: [input] });
     const run = await loadRun(action.code);
-    return parse(stringify((await run({ input: action.input, db, actions })) ?? null));
+    return parse(stringify((await run({ input: action.input, db, actions, native })) ?? null));
   }
 
   return invoke(invocation.name, invocation.input, []);
