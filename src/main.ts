@@ -1,5 +1,5 @@
 import postgres from "postgres";
-import { adminTools, registry } from "./changes.ts";
+import { adminTools, businessTools, registry } from "./changes.ts";
 import { database, object, schema, validate } from "./models.ts";
 import { runAction } from "./runtime.ts";
 import { mcp } from "./mcp.ts";
@@ -13,25 +13,43 @@ export async function forge(sql: postgres.Sql, adminToken: string, businessToken
     return { code: action.code, input };
   }
 
-  // A single instance serializes both changes and the full read/write cycle of an action.
-  let tail = Promise.resolve();
-  const { handle, notify } = mcp(adminToken, businessToken, (business) => {
-    if (!business) return adminTools;
+  function exposedActions() {
     return Array.from(actions.values()).filter((a) => a.exposed).map((a) => ({
       name: a.name,
       description: a.description,
       inputSchema: schema(a.parameters),
     }));
-  }, (business, name, args) => {
-    const task = tail.then(async () => {
-      if (!business) return await admin(name, args, notify);
-      if (!actions.get(name)?.exposed) throw Error("Unknown tool");
-      object(args);
-      return await sql.begin((tx) => runAction(name, args, resolve, database(tx, models)));
-    });
-    tail = task.then(() => {}, () => {});
-    return task;
-  });
+  }
+
+  // A single instance serializes both changes and the full read/write cycle of an action.
+  let tail = Promise.resolve();
+  const { handle, notify } = mcp(
+    adminToken,
+    businessToken,
+    (business) => business ? [...businessTools, ...exposedActions()] : adminTools,
+    (business, name, args) => {
+      const task = tail.then(async () => {
+        if (!business) return await admin(name, args, notify);
+        if (name === "actions.list") {
+          object(args, []);
+          return exposedActions();
+        }
+        let action = name;
+        let input = args;
+        if (name === "actions.run") {
+          object(args, ["name", "input"]);
+          if (typeof args.name !== "string") throw Error("Expected action name");
+          action = args.name;
+          input = args.input === undefined ? {} : args.input;
+        }
+        if (!actions.get(action)?.exposed) throw Error("Unknown tool");
+        object(input);
+        return await sql.begin((tx) => runAction(action, input, resolve, database(tx, models)));
+      });
+      tail = task.then(() => {}, () => {});
+      return task;
+    },
+  );
   return handle;
 }
 

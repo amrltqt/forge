@@ -59,7 +59,7 @@ async function execute(invocation: Invocation, host?: { resolve: Resolve; db: Da
         } else {
           const { model, method, args } = message;
           if (
-            typeof model !== "string" || !["get", "create", "findMany"].includes(method) ||
+            typeof model !== "string" || typeof method !== "string" ||
             !Array.isArray(args)
           ) throw new Error("Invalid db call");
           const value = await host.db(model, method, args);

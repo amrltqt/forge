@@ -103,7 +103,7 @@ export function database(tx: postgres.TransactionSql, models: Map<string, Fields
   return async (name: string, method: string, args: unknown[]) => {
     const spec = models.get(name);
     if (!spec) throw Error("Unknown model: " + name);
-    const [arg] = args;
+    const [arg, second] = args;
     if (method === "get") {
       if (typeof arg !== "string") throw Error("Expected id");
       const [row] = await tx`select * from ${tx(name)} where id=${arg}`;
@@ -117,12 +117,35 @@ export function database(tx: postgres.TransactionSql, models: Map<string, Fields
       const [row] = await tx`insert into ${tx(name)} ${values} returning *`;
       return row;
     }
-    if (method !== "findMany") throw Error("Unknown db method");
-    const filter = arg === undefined ? {} : arg;
-    validate({ id: "string", ...spec }, filter, true);
+    if (method === "update") {
+      if (typeof arg !== "string") throw Error("Expected id");
+      validate(spec, second, true);
+      if (!Object.keys(second).length) throw Error("Empty patch");
+      const patch = second as Record<string, string | number>;
+      const [row] = await tx`update ${tx(name)} set ${tx(patch)} where id=${arg} returning *`;
+      if (!row) throw Error("Unknown record in " + name);
+      return row;
+    }
+    if (method !== "findMany" && method !== "search") throw Error("Unknown db method");
+    const filter = method === "search" ? args[2] : arg;
+    const conditions = filter === undefined ? {} : filter;
+    validate({ id: "string", ...spec }, conditions, true);
     let where = tx`true`;
-    for (const [key, value] of Object.entries(filter)) {
+    for (const [key, value] of Object.entries(conditions)) {
       where = tx`${where} and ${tx(key)}=${value as string | number}`;
+    }
+    if (method === "search") {
+      if (typeof arg !== "string" || (spec[arg] !== "string" && spec[arg] !== "string?")) {
+        throw Error("Expected a text field");
+      }
+      if (typeof second !== "string") throw Error("Expected search text");
+      // Decompose accented characters and strip combining marks on both sides.
+      // strpos keeps % and _ literal, unlike LIKE.
+      const marks = "[\u0300-\u036f]";
+      const query = second.normalize("NFD").replace(new RegExp(marks, "g"), "");
+      if (!query.trim()) throw Error("Expected search text");
+      const column = tx`lower(regexp_replace(normalize(${tx(arg)}, NFD), ${marks}, '', 'g'))`;
+      where = tx`${where} and strpos(${column}, lower(${query})) > 0`;
     }
     return await tx`select * from ${tx(name)} where ${where}`;
   };

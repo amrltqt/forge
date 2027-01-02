@@ -61,10 +61,61 @@ const operation = {
     },
   ],
 };
+// Included in the first inspection so an agent can build an app without the repository.
+const guide = {
+  workflow:
+    "Submit {id, parent: head, operations} to changes.push. Use a new id per change. Operations run in order, all or none. An identical retry is safe. On a stale parent, read app.describe and reconcile before retrying.",
+  models:
+    'model.put takes name and the full fields map. Forge generates a string id. Types: string, integer (32-bit), string?, integer? or {"references":"Model"} for a required foreign key to an existing model. Only optional fields can be added later. Omitted optional columns read as null.',
+  actions:
+    "action.put replaces name, description, parameters, code and exposed (default false). Parameters use the same scalar types, no references. Omit optional inputs. Use letters first, then letters, digits or underscores, up to 56 characters. Avoid then, actions_list and actions_run.",
+  runtime:
+    "Export async function run({input, db, actions}) in self-contained TypeScript. Return JSON. Await every call. Nested actions.other(input) share a transaction and 1.5 s deadline. Throw to roll back. No network, filesystem, environment or raw SQL. Use new Date().toISOString() for UTC.",
+  db: {
+    "db.Model.create(data)": "Insert and return the row including id.",
+    "db.Model.get(id)": "Return one row or null.",
+    "db.Model.update(id, patch)":
+      "Change only supplied fields and return the row. Omit id from patch. Missing row throws.",
+    "db.Model.findMany(filter?)": "Return rows matching all field equalities. No guaranteed order.",
+    "db.Model.search(field, text, filter?)":
+      'Literal substring on a string column in PostgreSQL, ignoring case and accents. Optional equality filter. Example: await db.Note.search("body", input.query, {clientId: input.clientId}).',
+  },
+  example: [
+    { op: "model.put", name: "Task", fields: { title: "string" } },
+    {
+      op: "action.put",
+      name: "add_task",
+      description: "Create a task",
+      parameters: { title: "string" },
+      exposed: true,
+      code: "export async function run({ db, input }) { return await db.Task.create(input); }",
+    },
+  ],
+  use:
+    'After publishing, call actions.list on Forge Business, then actions.run with {"name":"add_task","input":{"title":"Call back"}}. These tools work immediately even if the client caches its tool list.',
+};
+
+export const businessTools = [
+  tool(
+    "actions.list",
+    "Discover live exposed actions and their input schemas. Call after changes.push even if no new tools appear. Use actions.run to invoke them.",
+    {},
+  ),
+  tool(
+    "actions.run",
+    "Run one exposed action by its exact name from actions.list. Pass its arguments in input. Works immediately after publication without refreshing the client.",
+    {
+      name: text,
+      input: { type: "object", additionalProperties: true },
+    },
+    ["name"],
+  ),
+];
+
 export const adminTools = [
   tool(
     "app.describe",
-    "Read head, models and action signatures. Pass an action name for its source.",
+    "Start here. Read the current application, head, models, action signatures and complete Forge authoring guide with examples. No repository needed. Pass name for a single action's source.",
     { name: text },
   ),
   tool("changes.list", "Read accepted changes in order, optionally after a change id.", {
@@ -72,7 +123,7 @@ export const adminTools = [
   }),
   tool(
     "changes.push",
-    "Apply one atomic change. Use head as parent (null initially). Supply full models, only add optional fields. Actions export async function run({input,db,actions}). Use await db.Model.create(data), get(id), findMany(filter) or actions.other(input). Set exposed:true to publish an MCP tool.",
+    "Apply one atomic change. Read app.describe first for head and the TypeScript API. Use head as parent (null initially). Set exposed:true for business actions. Immediately use Forge Business actions.list and actions.run to discover and call them.",
     {
       id: text,
       parent: { type: ["string", "null"] },
@@ -89,6 +140,10 @@ function validateOperation(value: unknown): asserts value is Operation {
     object(value, ["op", "name", "fields"]);
     fields(value.fields, true);
   } else if (value.op === "action.put") {
+    // Codex normalizes dots in MCP tool names to underscores.
+    if (value.name === "actions_list" || value.name === "actions_run") {
+      throw Error("Reserved action name");
+    }
     object(value, ["op", "name", "description", "parameters", "code", "exposed"]);
     fields(value.parameters);
     if (
@@ -129,6 +184,7 @@ export async function registry(sql: postgres.Sql) {
         head,
         models: Object.fromEntries(models),
         actions: Array.from(actions.values(), ({ code: _, op: __, ...signature }) => signature),
+        guide,
       };
     }
     if (name === "changes.list") {

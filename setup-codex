@@ -1,7 +1,10 @@
 #!/bin/sh
 set -eu
-cd "$(dirname "$0")"
 umask 077
+workspace=${1:-"$(dirname "$0")"}
+mkdir -p "$workspace/.codex"
+workspace=$(cd "$workspace" && pwd)
+cd "$(dirname "$0")"
 
 if [ ! -e .env ]; then
   (set -C; for key in POSTGRES_PASSWORD ADMIN_TOKEN BUSINESS_TOKEN; do
@@ -17,9 +20,8 @@ case "$address" in
   *) echo "Forge doit écouter sur 127.0.0.1." >&2; exit 1 ;;
 esac
 
-config=.codex/config.toml
-mkdir -p .codex
-tmp=$(mktemp .codex/.forge.XXXXXX)
+config="$workspace/.codex/config.toml"
+tmp=$(mktemp "$workspace/.codex/.forge.XXXXXX")
 trap 'rm -f "$tmp"' EXIT
 server() {
   token=$(docker compose exec -T forge printenv "$2")
@@ -45,5 +47,9 @@ fi
   server forge_business BUSINESS_TOKEN /business
   echo '# END Forge MCP'
 } >> "$tmp"
+if [ "$workspace" != "$PWD" ]; then
+  ignore="$workspace/.codex/.gitignore"
+  grep -qxF '/config.toml' "$ignore" 2>/dev/null || printf '\n/config.toml\n' >> "$ignore"
+fi
 mv "$tmp" "$config"
-echo "Forge ($address) — ouvrir ce dossier dans Codex et vérifier /mcp."
+echo "Forge ($address) — ouvrir $workspace dans Codex et vérifier /mcp."

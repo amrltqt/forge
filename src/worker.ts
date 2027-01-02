@@ -68,6 +68,8 @@ function runAction(
       return {
         get: (id: unknown) => call("get", id),
         create: (data: unknown) => call("create", data),
+        update: (id: string, patch: unknown) => call("update", id, patch),
+        search: (field: string, text: string, filter = {}) => call("search", field, text, filter),
         findMany: (filter?: unknown) =>
           filter === undefined ? call("findMany") : call("findMany", filter),
       };

@@ -49,6 +49,7 @@ async function database(test) {
   }
 }
 
+const permanent = ["actions.list", "actions.run"];
 const action = (name, parameters, code, exposed = true) => ({
   op: "action.put",
   name,
@@ -119,11 +120,12 @@ Deno.test("MCP creates quotes, installs payments live, restarts and replays with
         "changes.list",
         "changes.push",
       ]);
-      assert.deepEqual(await user.tools(), []);
+      assert.deepEqual(await user.tools(), permanent);
       await admin.call("changes.push", quotes);
       ({ id } = await user.call("create_quote", { totalCents: 50000 }));
       await admin.call("changes.push", payments);
       assert.deepEqual((await user.tools()).sort(), [
+        ...permanent,
         "create_quote",
         "get_balance",
         "register_payment",
@@ -169,7 +171,7 @@ Deno.test("Changes are atomic, idempotent and reject a stale parent", () =>
       );
       assert.equal((await sql`select to_regclass('"Quote"') as name`)[0].name, null);
       assert.deepEqual(await admin.call("changes.list"), []);
-      assert.deepEqual(await user.tools(), []);
+      assert.deepEqual(await user.tools(), permanent);
       assert.equal(user.changes(), 0);
       assert.deepEqual(await push(quotes), { id: quotes.id });
       assert.deepEqual(await push(quotes), { id: quotes.id });
@@ -235,7 +237,17 @@ Deno.test("MCP access, private composition, isolation, rollback and revocation",
         ...quotes,
         operations: [quotes.operations[0], hidden, wrapped],
       });
-      assert.deepEqual(await user.tools(), ["wrapped"]);
+      assert.deepEqual(await user.tools(), [...permanent, "wrapped"]);
+      assert.deepEqual((await user.call("actions.list")).map((a) => a.name), ["wrapped"]);
+      await assert.rejects(
+        user.call("actions.run", { name: "create_quote", input: { totalCents: 1 } }),
+        /Unknown tool/,
+      );
+      await assert.rejects(
+        user.call("actions.run", { name: "changes.push", input: quotes }),
+        /Unknown tool/,
+      );
+      await assert.rejects(admin.call("actions.run", { name: "wrapped" }), /Unknown admin tool/);
       assert.deepEqual(await admin.call("app.describe", { name: "wrapped" }), wrapped);
       await assert.rejects(user.call("create_quote", { totalCents: 1 }), /Unknown tool/);
       await assert.rejects(user.call("wrapped", { mode: 1 }), /Expected string/);
@@ -247,7 +259,12 @@ Deno.test("MCP access, private composition, isolation, rollback and revocation",
       assert.equal((await sql`select * from "Quote"`).length, 1);
       const { exposed: _exposed, ...revoke } = wrapped;
       await admin.call("changes.push", { id: "private", parent: quotes.id, operations: [revoke] });
-      assert.deepEqual(await user.tools(), []);
+      assert.deepEqual(await user.tools(), permanent);
+      assert.deepEqual(await user.call("actions.list"), []);
+      await assert.rejects(
+        user.call("actions.run", { name: "wrapped", input: { mode: "ok" } }),
+        /Unknown tool/,
+      );
       await assert.rejects(user.call("wrapped", { mode: "ok" }), /Unknown tool/);
     })
   ));
@@ -284,9 +301,119 @@ Deno.test("Codex HTTP clients can install and call a tool with separate credenti
         assert.ok(!result.isError, result.content[0].text);
         return JSON.parse(result.content[0].text);
       };
+      const initial = await (await request(true, "tools/list")).json();
+      assert.deepEqual(initial.result.tools.map((t) => t.name), permanent);
+      assert.deepEqual(await call(true, "actions.list", {}), []);
       assert.deepEqual(await call(false, "changes.push", quotes), { id: quotes.id });
+      const live = await call(true, "actions.list", {});
+      assert.equal(live[0].name, "create_quote");
+      assert.deepEqual(live[0].inputSchema.required, ["totalCents"]);
+      assert.equal(
+        (await call(true, "actions.run", { name: "create_quote", input: { totalCents: 2500 } }))
+          .totalCents,
+        2500,
+      );
       const { result } = await (await request(true, "tools/list")).json();
-      assert.deepEqual(result.tools.map((t) => t.name), ["create_quote"]);
+      assert.deepEqual(result.tools.map((t) => t.name), [...permanent, "create_quote"]);
       assert.equal((await call(true, "create_quote", { totalCents: 50000 })).totalCents, 50000);
+    })
+  ));
+
+Deno.test("A client with a frozen tool list can build and use a CRM in one session", () =>
+  database((start) =>
+    start(async (admin, user) => {
+      const [list, run] = await user.tools();
+      const invoke = (name, input = {}) => user.call(run, { name, input });
+      const { head, guide } = await admin.call("app.describe");
+      assert.ok(guide.db["db.Model.update(id, patch)"]);
+      assert.ok(guide.db["db.Model.search(field, text, filter?)"]);
+      const operations = [
+        {
+          op: "model.put",
+          name: "Client",
+          fields: { nom: "string", telephone: "string?", email: "string?" },
+        },
+        {
+          op: "model.put",
+          name: "Note",
+          fields: { clientId: { references: "Client" }, texte: "string", date: "string" },
+        },
+        action(
+          "creer_client",
+          { nom: "string", telephone: "string?" },
+          "export const run=({db,input})=>db.Client.create(input)",
+        ),
+        action(
+          "modifier_client",
+          { id: "string", email: "string?" },
+          `export async function run({db,input}) {
+        const {id,...patch}=input;
+        const client=await db.Client.update(id,patch);
+        if (!client.email.includes("@")) throw Error("Adresse invalide");
+        return client;
+      }`,
+        ),
+        action("lister_clients", {}, "export const run=({db})=>db.Client.findMany()"),
+        action(
+          "ajouter_note",
+          { clientId: "string", texte: "string" },
+          "export const run=({db,input})=>db.Note.create({...input,date:new Date().toISOString()})",
+        ),
+        action(
+          "consulter_client",
+          { clientId: "string" },
+          "export const run=({db,input})=>db.Note.findMany(input)",
+        ),
+        action(
+          "chercher_notes",
+          { mot: "string", clientId: "string?" },
+          `export const run=({db,input})=>{
+        const {mot,...filter}=input;
+        return db.Note.search("texte",mot,filter);
+      }`,
+        ),
+      ];
+      await admin.call("changes.push", { id: "crm", parent: head, operations });
+      // Never refresh tools/list. Only use the two names available before publication.
+      const catalog = await user.call(list);
+      assert.deepEqual(catalog.map((a) => a.name), operations.slice(2).map((a) => a.name));
+      assert.ok(catalog.every((a) => a.inputSchema && !("code" in a)));
+      await assert.rejects(invoke("creer_client", {}), /Missing nom/);
+      const client = await invoke("creer_client", { nom: "Camille", telephone: "0100000000" });
+      const other = await invoke("creer_client", { nom: "Lou" });
+      const { id } = client;
+      assert.equal(client.email, null);
+      const note = await invoke("ajouter_note", {
+        clientId: id,
+        texte: "Réfection des JOINTS à 50%_net",
+      });
+      assert.equal(new Date(note.date).toISOString(), note.date);
+      const second = await invoke("ajouter_note", {
+        clientId: other.id,
+        texte: "REFECTION du robinet à 500 net",
+      });
+      await assert.rejects(
+        invoke("modifier_client", { id, email: "invalide" }),
+        /Adresse invalide/,
+      );
+      assert.deepEqual(
+        (await user.call(run, { name: "lister_clients" })).find((c) => c.id === id),
+        client,
+      );
+      const email = "camille@example.org";
+      assert.deepEqual(await invoke("modifier_client", { id, email }), { ...client, email });
+      assert.deepEqual(await invoke("consulter_client", { clientId: id }), [note]);
+      const search = (mot, clientId) => invoke("chercher_notes", { mot, clientId });
+      assert.deepEqual(await search("REFECTION DES joints"), [note]);
+      assert.deepEqual(await search("réfection", other.id), [second]);
+      assert.equal((await search("re\u0301fection")).length, 2);
+      assert.deepEqual(await search("%_"), [note]);
+      assert.deepEqual(await search("joints", other.id), []);
+      assert.deepEqual(await search("' OR true --"), []);
+      await assert.rejects(search("   "), /Expected search text/);
+      await assert.rejects(search("\u0301"), /Expected search text/);
+      await assert.rejects(invoke("modifier_client", { id }), /Empty patch/);
+      await assert.rejects(invoke("modifier_client", { id: "missing", email }), /Unknown record/);
+      assert.equal((await admin.call("changes.list")).length, 1);
     })
   ));

@@ -17,6 +17,10 @@ configure `forge_admin` et `forge_business` pour ce dossier. Elle peut être rel
 restent dans `.env` et `.codex/config.toml`, deux fichiers privés ignorés par Git. La configuration
 globale de Codex reste intacte.
 
+Pour travailler dans un dossier sans les sources de Forge, lancer `./setup-codex ../mon-crm` et
+ouvrir `../mon-crm` dans Codex. Cette commande connecte le dossier à l’instance de ce clone. Changer
+le dossier de travail ne change pas la base de données.
+
 Ouvrir ce dossier comme projet de confiance dans Codex et démarrer une nouvelle conversation. Dans
 la CLI, vérifier les deux connexions avec `/mcp`. Pour un premier essai, demander
 
@@ -51,8 +55,9 @@ versions précédentes. `docker compose down` arrête les services en conservant
 
 ## Premier changement
 
-Lire `app.describe`. Sur une application vide, `head` vaut `null`. Envoyer ces arguments à
-`changes.push` sur la connexion d’administration.
+Lire `app.describe`. La réponse contient un guide du moteur avec un exemple complet. Sur une
+application vide, `head` vaut `null`. Envoyer ces arguments à `changes.push` sur la connexion
+d’administration.
 
 ```json
 {
@@ -76,19 +81,27 @@ Lire `app.describe`. Sur une application vide, `head` vaut `null`. Envoyer ces a
 }
 ```
 
-Appeler `create_quote` avec `{"totalCents":50000}` sur la connexion métier. Le résultat contient
-l’identifiant du devis et son montant.
+Sur la connexion métier, deux outils sont disponibles dès le début de la conversation.
+`actions.list` retourne les actions exposées et leurs schémas à jour. Appeler `actions.run` avec
+`{"name":"create_quote","input":{"totalCents":50000}}` pour obtenir l’identifiant du devis et son
+montant. Si le client affiche déjà `create_quote`, on peut aussi l’appeler directement avec
+`{"totalCents":50000}`.
 
 - Chaque changement indique le dernier `head` comme `parent`. Une erreur annule tout le lot.
   Renvoyer le même changement avec le même identifiant est sans effet.
 - `model.put` attend la définition complète. Champs disponibles — `string`, `integer`, `string?`,
   `integer?` et `{"references":"Quote"}`. Après création, seuls les ajouts de champs facultatifs
   sont admis. Forge génère `id`.
-- `action.put` remplace une action. Elle reste privée si `exposed` est absent ou faux.
-  `app.describe` avec `{"name":"create_quote"}` renvoie aussi sa source. Une action dispose de
-  `await db.Quote.create(data)`, `get(id)`, `findMany(filter)` et `await actions.autre(input)`. Les
-  sous-appels partagent la transaction et le délai de 1,5 seconde. Le worker n’a aucun accès direct
-  au disque, au réseau ou aux variables d’environnement.
+- `action.put` remplace une action. Elle reste privée si `exposed` est absent ou faux. Les noms
+  `actions_list` et `actions_run` sont réservés. `app.describe` avec `{"name":"create_quote"}`
+  renvoie aussi sa source. Une action dispose de `await db.Quote.create(data)`, `get(id)`,
+  `update(id, patch)`, `findMany(filter)`, `search(field, text, filter)` et
+  `await actions.autre(input)`. Les sous-appels partagent la transaction et le délai de 1,5 seconde.
+  Le worker n’a aucun accès direct au disque, au réseau ou aux variables d’environnement.
+- `await db.Client.update(id, { telephone })` modifie le téléphone et conserve les autres champs.
+  `await db.Note.search("texte", "réfection", { clientId })` cherche une sous-chaîne littérale dans
+  PostgreSQL en ignorant la casse et les accents. Omettre le filtre pour chercher chez tous les
+  clients.
 - `changes.list` renvoie le journal dans l’ordre, éventuellement après un identifiant avec
   `{"after":"001_devis"}`. Pour reconstruire l’application, soumettre chaque changement à
   `changes.push` sur une base vide. Les données métier restent sur l’instance d’origine.
