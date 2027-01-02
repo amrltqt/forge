@@ -1,0 +1,49 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+umask 077
+
+if [ ! -e .env ]; then
+  (set -C; for key in POSTGRES_PASSWORD ADMIN_TOKEN BUSINESS_TOKEN; do
+    value=$(openssl rand -hex 32)
+    printf '%s=%s\n' "$key" "$value"
+  done > .env)
+fi
+
+docker compose up -d --build --wait
+address=$(docker compose port forge 8787)
+case "$address" in
+  127.0.0.1:*) ;;
+  *) echo "Forge doit écouter sur 127.0.0.1." >&2; exit 1 ;;
+esac
+
+config=.codex/config.toml
+mkdir -p .codex
+tmp=$(mktemp .codex/.forge.XXXXXX)
+trap 'rm -f "$tmp"' EXIT
+server() {
+  token=$(docker compose exec -T forge printenv "$2")
+  case "$token" in
+    ''|*[!a-zA-Z0-9._~+/=-]*) echo "Jeton invalide pour $1" >&2; exit 1 ;;
+  esac
+  printf '[mcp_servers.%s]\nurl = "http://%s/mcp%s"\nhttp_headers = { Authorization = "Bearer %s" }\n' "$1" "$address" "$3" "$token"
+}
+
+if [ -f "$config" ]; then
+  # Never replace hand-written Forge settings or an incomplete managed block.
+  awk '
+    /^# BEGIN Forge MCP$/ { if (block) exit 1; block=1; next }
+    /^# END Forge MCP$/   { if (!block) exit 1; block=0; next }
+    !block && /^[[:space:]]*\[mcp_servers\.forge_(admin|business)[.\]]/ { exit 1 }
+    !block { print }
+    END { if (block) exit 1 }
+  ' "$config" > "$tmp" || { echo "Configuration Forge en conflit dans $config." >&2; exit 1; }
+fi
+{
+  echo '# BEGIN Forge MCP'
+  server forge_admin ADMIN_TOKEN ''
+  server forge_business BUSINESS_TOKEN /business
+  echo '# END Forge MCP'
+} >> "$tmp"
+mv "$tmp" "$config"
+echo "Forge ($address) — ouvrir ce dossier dans Codex et vérifier /mcp."

@@ -251,3 +251,42 @@ Deno.test("MCP access, private composition, isolation, rollback and revocation",
       await assert.rejects(user.call("wrapped", { mode: "ok" }), /Unknown tool/);
     })
   ));
+
+Deno.test("Codex HTTP clients can install and call a tool with separate credentials", () =>
+  database((start) =>
+    start(async (_admin, _user, _open, _sql, origin) => {
+      const request = (business, method, params = {}, token = business ? "user" : "admin") =>
+        fetch(
+          origin + (business ? "/mcp/business" : "/mcp"),
+          {
+            method: "POST",
+            headers: {
+              authorization: "Bearer " + token,
+              "content-type": "application/json",
+              accept: "application/json, text/event-stream",
+            },
+            body: JSON.stringify({
+              jsonrpc: "2.0",
+              id: method.startsWith("notifications/") ? undefined : 1,
+              method,
+              params,
+            }),
+          },
+        );
+      const wrong = await request(false, "tools/list", {}, "user");
+      assert.equal(wrong.status, 401);
+      const init = await (await request(false, "initialize")).json();
+      assert.equal(init.result.protocolVersion, "2025-06-18");
+      assert.equal((await request(false, "notifications/initialized")).status, 202);
+      const call = async (business, name, args) => {
+        const response = await request(business, "tools/call", { name, arguments: args });
+        const { result } = await response.json();
+        assert.ok(!result.isError, result.content[0].text);
+        return JSON.parse(result.content[0].text);
+      };
+      assert.deepEqual(await call(false, "changes.push", quotes), { id: quotes.id });
+      const { result } = await (await request(true, "tools/list")).json();
+      assert.deepEqual(result.tools.map((t) => t.name), ["create_quote"]);
+      assert.equal((await call(true, "create_quote", { totalCents: 50000 })).totalCents, 50000);
+    })
+  ));

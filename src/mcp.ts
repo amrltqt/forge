@@ -42,7 +42,7 @@ export function mcp(
 
   const sessions = new Map<string, Session>();
 
-  function openSse(signal: AbortSignal, business: boolean): Response {
+  function openSse(signal: AbortSignal, business: boolean, notificationsOnly = false): Response {
     if (signal.aborted) return new Response(null, { status: 408 });
 
     const id = crypto.randomUUID();
@@ -73,7 +73,11 @@ export function mcp(
         closeSession = cleanup;
         sessions.set(id, { business, send });
         signal.addEventListener("abort", abort, { once: true });
-        send(event("endpoint", `${messagesPath}?session=${id}`));
+        send(
+          notificationsOnly
+            ? ": connected\n\n"
+            : event("endpoint", `${messagesPath}?session=${id}`),
+        );
       },
       cancel() {
         closeSession();
@@ -88,7 +92,7 @@ export function mcp(
     });
   }
 
-  async function dispatch(message: unknown, business: boolean) {
+  async function dispatch(message: unknown, business: boolean, streamable = false) {
     if (!isRecord(message)) return rpcError(null, -32600, "Invalid Request");
     const { jsonrpc, id, method, params } = message;
     if (
@@ -102,7 +106,7 @@ export function mcp(
     switch (method) {
       case "initialize":
         return rpcResult(id, {
-          protocolVersion: PROTOCOL_VERSION,
+          protocolVersion: streamable ? "2025-06-18" : PROTOCOL_VERSION,
           serverInfo: { name: business ? "forge-business" : "forge", version: "0.2.0" },
           capabilities: { tools: { listChanged: business } },
         });
@@ -140,7 +144,7 @@ export function mcp(
 
   async function handle(req: Request): Promise<Response> {
     const url = new URL(req.url);
-    const route = /^\/mcp(\/business)?\/(sse|messages)$/.exec(url.pathname);
+    const route = /^\/mcp(\/business)?(?:\/(sse|messages))?$/.exec(url.pathname);
     if (!route) return new Response(null, { status: 404 });
 
     const business = Boolean(route[1]);
@@ -150,12 +154,25 @@ export function mcp(
       return new Response(null, { status: 401, headers: { "www-authenticate": "Bearer" } });
     }
 
+    if (!route[2] && business && req.method === "GET") return openSse(req.signal, true, true);
     const sse = route[2] === "sse";
     const method = sse ? "GET" : "POST";
     if (req.method !== method) {
       return new Response(null, { status: 405, headers: { allow: method } });
     }
     if (sse) return openSse(req.signal, business);
+
+    // Stateless Streamable HTTP clients receive each reply on the POST itself.
+    if (!route[2]) {
+      let payload: unknown;
+      try {
+        payload = await req.json();
+      } catch {
+        return Response.json(rpcError(null, -32700, "Parse error"), { status: 400 });
+      }
+      const reply = await dispatch(payload, business, true);
+      return reply ? Response.json(reply) : new Response(null, { status: 202 });
+    }
 
     const id = url.searchParams.get("session");
     if (!id) return new Response(null, { status: 404 });

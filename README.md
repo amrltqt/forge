@@ -4,7 +4,26 @@ Un agent de codage construit une application métier via MCP. Il envoie un chang
 tables PostgreSQL et installe des actions TypeScript. Les utilisateurs peuvent appeler les actions
 exposées dès la validation de la transaction.
 
-## Démarrer
+## Démarrer avec Codex
+
+Depuis la racine du clone, avec Docker Compose et OpenSSL, exécuter
+
+```sh
+./setup-codex
+```
+
+Cette commande crée `.env` s’il manque, démarre Forge, détecte le port publié par Docker et
+configure `forge_admin` et `forge_business` pour ce dossier. Elle peut être relancée. Les jetons
+restent dans `.env` et `.codex/config.toml`, deux fichiers privés ignorés par Git. La configuration
+globale de Codex reste intacte.
+
+Ouvrir ce dossier comme projet de confiance dans Codex et démarrer une nouvelle conversation. Dans
+la CLI, vérifier les deux connexions avec `/mcp`. Pour un premier essai, demander
+
+> Utilise uniquement les outils MCP de Forge. Inspecte l’application avec app.describe, crée un
+> modèle Quote et une action create_quote puis enregistre un devis de 500 €.
+
+## Démarrer avec un autre client MCP
 
 Depuis un clone neuf, avec Docker Compose et OpenSSL, créer une seule fois le fichier local de
 secrets. Conserver ce fichier pour les prochains démarrages.
@@ -16,13 +35,15 @@ done > .env)
 docker compose up -d --build
 ```
 
-Configurer deux connexions MCP SSE avec l’en-tête `Authorization: Bearer <jeton>`. Utiliser les
+Configurer deux connexions MCP HTTP avec l’en-tête `Authorization: Bearer <jeton>`. Utiliser les
 valeurs de `.env`.
 
-| Accès                 | URL                                      | Jeton            |
-| --------------------- | ---------------------------------------- | ---------------- |
-| Configuration et code | `http://127.0.0.1:8787/mcp/sse`          | `ADMIN_TOKEN`    |
-| Actions exposées      | `http://127.0.0.1:8787/mcp/business/sse` | `BUSINESS_TOKEN` |
+| Accès                 | URL                                  | Jeton            |
+| --------------------- | ------------------------------------ | ---------------- |
+| Configuration et code | `http://127.0.0.1:8787/mcp`          | `ADMIN_TOKEN`    |
+| Actions exposées      | `http://127.0.0.1:8787/mcp/business` | `BUSINESS_TOKEN` |
+
+Pour un client SSE, ajouter `/sse` à chaque URL.
 
 Réserver l’administration à un agent de confiance. Ce POC exécute une seule instance par base, avec
 des appels sérialisés. Il utilise un nouveau volume PostgreSQL et ne reprend aucune donnée des
