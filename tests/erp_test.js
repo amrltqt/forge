@@ -25,7 +25,7 @@ async function database(test) {
       const open = async (admin = false) => {
         const client = await connect(
           origin,
-          admin ? "/mcp/sse" : "/mcp/business/sse",
+          admin ? "/sse/admin/mcp" : "/sse/mcp",
           admin ? "admin" : "user",
         );
         clients.push(client);
@@ -208,8 +208,8 @@ Deno.test("MCP access, private composition, isolation, rollback and revocation",
   database((start) =>
     start(async (admin, user, _open, sql, origin) => {
       for (
-        const [path, token] of [["/mcp/sse", "user"], ["/mcp/business/sse", "admin"], [
-          "/mcp/sse",
+        const [path, token] of [["/sse/admin/mcp", "user"], ["/sse/mcp", "admin"], [
+          "/sse/admin/mcp",
           "",
         ]]
       ) {
@@ -219,6 +219,8 @@ Deno.test("MCP access, private composition, isolation, rollback and revocation",
         await response.body?.cancel();
         assert.equal(response.status, 401);
       }
+      assert.equal(admin.hello.serverInfo.name, "forge-admin");
+      assert.equal(user.hello.serverInfo.name, "forge-business");
       await assert.rejects(forge(sql, "same", "same"), /distinct/);
       await assert.rejects(user.call("changes.push", quotes), /Unknown tool/);
       const hidden = { ...quotes.operations[1], exposed: false };
@@ -274,7 +276,7 @@ Deno.test("Codex HTTP clients can install and call a tool with separate credenti
     start(async (_admin, _user, _open, _sql, origin) => {
       const request = (business, method, params = {}, token = business ? "user" : "admin") =>
         fetch(
-          origin + (business ? "/mcp/business" : "/mcp"),
+          origin + (business ? "/mcp" : "/admin/mcp"),
           {
             method: "POST",
             headers: {
@@ -290,8 +292,8 @@ Deno.test("Codex HTTP clients can install and call a tool with separate credenti
             }),
           },
         );
-      const wrong = await request(false, "tools/list", {}, "user");
-      assert.equal(wrong.status, 401);
+      assert.equal((await request(false, "tools/list", {}, "user")).status, 401);
+      assert.equal((await request(true, "tools/list", {}, "admin")).status, 401);
       const init = await (await request(false, "initialize")).json();
       assert.equal(init.result.protocolVersion, "2025-06-18");
       assert.equal((await request(false, "notifications/initialized")).status, 202);

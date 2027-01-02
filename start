@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+umask 077
+cd "$(dirname "$0")"
+
+if [ ! -e .env ]; then
+  (set -C; for key in POSTGRES_PASSWORD ADMIN_TOKEN BUSINESS_TOKEN; do
+    value=$(openssl rand -hex 32)
+    printf '%s=%s\n' "$key" "$value"
+  done > .env)
+fi
+
+docker compose up -d --build --wait
+address=$(docker compose port forge 8787)
+case "$address" in
+  127.0.0.1:*) ;;
+  *) echo "Forge doit écouter sur 127.0.0.1." >&2; exit 1 ;;
+esac
+
+echo "Métier  http://$address/mcp        (BUSINESS_TOKEN)"
+echo "Admin   http://$address/admin/mcp  (ADMIN_TOKEN)"

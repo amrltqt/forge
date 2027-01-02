@@ -4,54 +4,50 @@ Un agent de codage construit une application métier via MCP. Il envoie un chang
 tables PostgreSQL et installe des actions TypeScript. Les utilisateurs peuvent appeler les actions
 exposées dès la validation de la transaction.
 
-## Démarrer avec Codex
+## Créer une application avec Codex
 
-Depuis la racine du clone, avec Docker Compose et OpenSSL, exécuter
-
-```sh
-./setup-codex
-```
-
-Cette commande crée `.env` s’il manque, démarre Forge, détecte le port publié par Docker et
-configure `forge_admin` et `forge_business` pour ce dossier. Elle peut être relancée. Les jetons
-restent dans `.env` et `.codex/config.toml`, deux fichiers privés ignorés par Git. La configuration
-globale de Codex reste intacte.
-
-Pour travailler dans un dossier sans les sources de Forge, lancer `./setup-codex ../mon-crm` et
-ouvrir `../mon-crm` dans Codex. Cette commande connecte le dossier à l’instance de ce clone. Changer
-le dossier de travail ne change pas la base de données.
-
-Ouvrir ce dossier comme projet de confiance dans Codex et démarrer une nouvelle conversation. Dans
-la CLI, vérifier les deux connexions avec `/mcp`. Pour un premier essai, demander
-
-> Utilise uniquement les outils MCP de Forge. Inspecte l’application avec app.describe, crée un
-> modèle Quote et une action create_quote puis enregistre un devis de 500 €.
-
-## Démarrer avec un autre client MCP
-
-Depuis un clone neuf, avec Docker Compose et OpenSSL, créer une seule fois le fichier local de
-secrets. Conserver ce fichier pour les prochains démarrages.
+Depuis le clone de Forge, avec Docker Compose et OpenSSL, lancer
 
 ```sh
-(umask 077; set -C; for key in POSTGRES_PASSWORD ADMIN_TOKEN BUSINESS_TOKEN; do
-  printf '%s=%s\n' "$key" "$(openssl rand -hex 32)"
-done > .env)
-docker compose up -d --build
+./setup-codex ../mon-crm
 ```
 
-Configurer deux connexions MCP HTTP avec l’en-tête `Authorization: Bearer <jeton>`. Utiliser les
-valeurs de `.env`.
+Ouvrir `../mon-crm` comme projet de confiance dans Codex, démarrer une conversation et demander
 
-| Accès                 | URL                                  | Jeton            |
-| --------------------- | ------------------------------------ | ---------------- |
-| Configuration et code | `http://127.0.0.1:8787/mcp`          | `ADMIN_TOKEN`    |
-| Actions exposées      | `http://127.0.0.1:8787/mcp/business` | `BUSINESS_TOKEN` |
+> Utilise Forge pour créer un CRM avec des clients et des notes d’intervention. Je veux pouvoir
+> chercher par mot-clé dans les notes.
 
-Pour un client SSE, ajouter `/sse` à chaque URL.
+Le script démarre Forge et configure les deux connexions MCP du dossier. `forge_admin` sert à
+construire l’application et `forge_business` à l’utiliser. Sans dossier, le script configure le
+clone.
 
-Réserver l’administration à un agent de confiance. Ce POC exécute une seule instance par base, avec
-des appels sérialisés. Il utilise un nouveau volume PostgreSQL et ne reprend aucune donnée des
-versions précédentes. `docker compose down` arrête les services en conservant les données.
+Pour utiliser le même CRM avec le seul accès métier, lancer
+`./setup-codex --business-only ../metier` et ouvrir `../metier` dans Codex. Cette option limite les
+connexions MCP du projet. Une personne ayant accès à Docker ou au fichier `.env` du serveur peut
+toujours récupérer le jeton admin.
+
+Le script peut être relancé. Il actualise les URL et jetons dans `.codex/config.toml` sans modifier
+la configuration globale de Codex. Après une mise à jour des URL, le relancer et ouvrir une nouvelle
+conversation.
+
+## Connecter un autre client MCP
+
+Pour démarrer le serveur seul, lancer `./start`. Il crée `.env` au premier démarrage et affiche les
+URL locales. Configurer une connexion avec l’en-tête `Authorization: Bearer <jeton>`.
+
+| Usage                  | URL HTTP     | URL SSE          | Jeton dans `.env` |
+| ---------------------- | ------------ | ---------------- | ----------------- |
+| Utiliser l’application | `/mcp`       | `/sse/mcp`       | `BUSINESS_TOKEN`  |
+| Modifier l’application | `/admin/mcp` | `/sse/admin/mcp` | `ADMIN_TOKEN`     |
+
+En local, l’URL métier est `http://127.0.0.1:8787/mcp`. Pour un téléphone, il faut un serveur
+accessible en HTTPS et un client compatible avec les jetons Bearer. Utiliser uniquement l’URL
+métier, par exemple `https://crm.example.com/mcp`, et le jeton métier. Par défaut, Docker publie
+Forge uniquement sur la machine locale.
+
+Conserver `.env` et `.codex/config.toml` privés. Réserver l’administration à un agent de confiance.
+Ce POC exécute une seule instance par base, avec des appels sérialisés. `docker compose down` arrête
+les services en conservant les données.
 
 ## Premier changement
 

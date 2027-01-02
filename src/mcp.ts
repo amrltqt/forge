@@ -42,11 +42,10 @@ export function mcp(
 
   const sessions = new Map<string, Session>();
 
-  function openSse(signal: AbortSignal, business: boolean, notificationsOnly = false): Response {
+  function openSse(signal: AbortSignal, business: boolean, endpoint?: string): Response {
     if (signal.aborted) return new Response(null, { status: 408 });
 
     const id = crypto.randomUUID();
-    const messagesPath = business ? "/mcp/business/messages" : "/mcp/messages";
     let closeSession: () => void;
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
@@ -73,11 +72,7 @@ export function mcp(
         closeSession = cleanup;
         sessions.set(id, { business, send });
         signal.addEventListener("abort", abort, { once: true });
-        send(
-          notificationsOnly
-            ? ": connected\n\n"
-            : event("endpoint", `${messagesPath}?session=${id}`),
-        );
+        send(endpoint ? event("endpoint", `${endpoint}?session=${id}`) : ": connected\n\n");
       },
       cancel() {
         closeSession();
@@ -107,7 +102,7 @@ export function mcp(
       case "initialize":
         return rpcResult(id, {
           protocolVersion: streamable ? "2025-06-18" : PROTOCOL_VERSION,
-          serverInfo: { name: business ? "forge-business" : "forge", version: "0.2.0" },
+          serverInfo: { name: business ? "forge-business" : "forge-admin", version: "0.2.0" },
           capabilities: { tools: { listChanged: business } },
         });
       case "ping":
@@ -144,26 +139,27 @@ export function mcp(
 
   async function handle(req: Request): Promise<Response> {
     const url = new URL(req.url);
-    const route = /^\/mcp(\/business)?(?:\/(sse|messages))?$/.exec(url.pathname);
+    const route = /^(\/sse)?(\/admin)?\/mcp$/.exec(url.pathname);
     if (!route) return new Response(null, { status: 404 });
 
-    const business = Boolean(route[1]);
+    const [, sse, admin] = route;
+    const business = !admin;
     const token = business ? businessToken : adminToken;
     const bearer = /^Bearer +([^\s]+)$/i.exec(req.headers.get("authorization") ?? "");
     if (bearer?.[1] !== token) {
       return new Response(null, { status: 401, headers: { "www-authenticate": "Bearer" } });
     }
 
-    if (!route[2] && business && req.method === "GET") return openSse(req.signal, true, true);
-    const sse = route[2] === "sse";
-    const method = sse ? "GET" : "POST";
-    if (req.method !== method) {
-      return new Response(null, { status: 405, headers: { allow: method } });
+    if (req.method === "GET" && (sse || business)) {
+      return openSse(req.signal, business, sse ? url.pathname : undefined);
     }
-    if (sse) return openSse(req.signal, business);
+    if (req.method !== "POST") {
+      const allow = sse || business ? "GET, POST" : "POST";
+      return new Response(null, { status: 405, headers: { allow } });
+    }
 
     // Stateless Streamable HTTP clients receive each reply on the POST itself.
-    if (!route[2]) {
+    if (!sse) {
       let payload: unknown;
       try {
         payload = await req.json();
