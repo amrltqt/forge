@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Forge · Connexion</title>
+    <style nonce="__NONCE__">
+    * {
+      box-sizing: border-box;
+    }
+    [hidden] {
+      display: none;
+    }
+    body {
+      margin: 0;
+      min-height: 100svh;
+      display: grid;
+      place-items: center;
+      padding: 20px;
+      background: radial-gradient(#dedcd4 .8px, transparent .9px) center / 18px 18px #f6f5f0;
+      color: #24231f;
+      font: 16px/1.5 system-ui, sans-serif;
+    }
+    main {
+      width: min(100%, 460px);
+      min-width: 0;
+      padding: clamp(24px, 6vw, 40px);
+      background: white;
+      border: 1px solid #dedcd4;
+      border-radius: 20px;
+      box-shadow: 0 12px 40px #3a2f1610, 0 2px 6px #3a2f1608;
+    }
+    header,
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    header {
+      margin-bottom: 32px;
+      font-size: 23px;
+      letter-spacing: -1px;
+      font-weight: 720;
+    }
+    h1 {
+      margin: 0;
+      font-size: 26px;
+      letter-spacing: -.9px;
+      line-height: 1.2;
+    }
+    p {
+      font-size: 14px;
+      color: #635f57;
+      margin: 8px 0 0;
+    }
+    label,
+    summary {
+      display: block;
+      font-size: 14px;
+      font-weight: 600;
+      margin: 24px 0 6px;
+    }
+    summary {
+      display: list-item;
+      cursor: pointer;
+    }
+    output,
+    input,
+    button {
+      font: inherit;
+      border-radius: 9px;
+      min-height: 46px;
+      padding: 10px 12px;
+      border: 1px solid #ccc9c0;
+    }
+    input {
+      min-width: 0;
+      width: 100%;
+      color: inherit;
+      background: white;
+    }
+    output {
+      width: 100%;
+      overflow-wrap: anywhere;
+      user-select: all;
+      background: #f9f8f5;
+      font: 14px/1.5 monospace;
+    }
+    :focus-visible {
+      outline: 3px solid #ef793a;
+      outline-offset: 3px;
+    }
+    button {
+      background: white;
+      color: inherit;
+      cursor: pointer;
+      font-size: 14px;
+      font-weight: 600;
+    }
+    button:hover {
+      background: #f5f4ee;
+    }
+    .primary {
+      margin-top: 20px;
+      width: 100%;
+      background: #252420;
+      border: 0;
+      color: white;
+    }
+    .primary:hover {
+      background: #44423b;
+    }
+    #close {
+      margin-left: auto;
+      border: 0;
+      color: #635f57;
+    }
+    #error,
+    #health[role="alert"] {
+      color: #aa3317;
+    }
+    #feedback,
+    #health[role="status"] {
+      color: #236043;
+    }
+    p:empty {
+      margin: 0;
+    }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+          <path fill="#f06423" d="M2 3h29l-6 7H2zm0 10h21l-6 7H2zm0 10h12l-6 7H2z"/>
+        </svg>
+        Forge
+        <button id="close" hidden>Déconnexion</button>
+      </header>
+      <form method="post" autocomplete="off">
+        <h1>Connexion à Forge</h1>
+        <p>Saisissez votre jeton pour obtenir les réglages de votre assistant.</p>
+        <label for="token">Jeton d’accès</label>
+        <input id="token" type="password" required autocomplete="off" spellcheck="false">
+        <p id="error" role="alert"></p>
+        <button class="primary">Se connecter</button>
+      </form>
+      <section hidden>
+        <h1 tabindex="-1"></h1>
+        <p id="health"></p>
+        <p>Dans votre assistant, ajoutez un serveur MCP avec cette URL et votre jeton Bearer.</p>
+        <label for="http">URL du serveur</label>
+        <div class="row">
+          <output id="http"></output>
+          <button data-copy="http">Copier</button>
+        </div>
+        <details>
+          <summary>Mon assistant utilise SSE</summary>
+          <div class="row">
+            <output id="sse" aria-label="URL SSE"></output>
+            <button data-copy="sse">Copier</button>
+          </div>
+        </details>
+        <button class="primary" id="codex">Copier pour Codex avec le jeton</button>
+        <p>Collez-la dans votre fichier privé <code>.codex/config.toml</code>. Gardez ce fichier hors de Git.</p>
+        <p id="feedback" role="status"></p>
+      </section>
+    </main>
+    <script nonce="__NONCE__">
+    const form = document.querySelector("form");
+    const panel = document.querySelector("section");
+    const health = document.querySelector("#health");
+    const field = document.querySelector("#token");
+    const error = document.querySelector("#error");
+    const closeButton = document.querySelector("#close");
+    const codex = document.querySelector("#codex");
+    const feedback = document.querySelector("#feedback");
+    const submit = form.querySelector("button");
+    if (!window.isSecureContext) {
+      field.disabled = submit.disabled = true;
+      error.textContent = "Ouvrez cette page en HTTPS pour vous connecter.";
+    }
+    async function copy(value) {
+      try {
+        await navigator.clipboard.writeText(value);
+        feedback.textContent = "Copié dans le presse-papiers.";
+      } catch {
+        feedback.textContent = "Autorisez la copie dans votre navigateur.";
+      }
+    }
+    for (const button of panel.querySelectorAll("[data-copy]")) {
+      button.onclick = () => copy(document.getElementById(button.dataset.copy).value);
+    }
+    function reset() {
+      codex.onclick = null;
+      form.reset();
+      panel.querySelectorAll("output").forEach((output) => output.value = "");
+      health.textContent = "";
+      panel.querySelector("details").open = false;
+      feedback.textContent = error.textContent = panel.querySelector("h1").textContent = "";
+      panel.hidden = closeButton.hidden = true;
+      form.hidden = false;
+    }
+    addEventListener("pagehide", reset);
+    closeButton.onclick = () => {
+      reset();
+      field.focus();
+    };
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      const authorization = "Bearer " + field.value.trim();
+      field.value = error.textContent = "";
+      submit.disabled = true;
+      try {
+        const response = await fetch("/", {
+          method: "POST",
+          headers: { Authorization: authorization },
+          redirect: "error",
+        });
+        if (response.status === 401) {
+          error.textContent = "Jeton invalide. Vérifiez votre jeton d’accès.";
+          field.focus();
+          return;
+        }
+        if (!response.ok) throw Error();
+        const { name, path, sse } = await response.json();
+        const url = location.origin + path;
+        panel.querySelector("#http").value = url;
+        panel.querySelector("#sse").value = location.origin + sse;
+        codex.onclick = () =>
+          copy([
+            "[mcp_servers." + name + "]",
+            "url = " + JSON.stringify(url),
+            "http_headers = { Authorization = " + JSON.stringify(authorization) + " }",
+          ].join("\n"));
+        const heading = panel.querySelector("h1");
+        heading.textContent = name === "forge_business" ? "Accès métier" : "Accès administrateur";
+        form.hidden = true;
+        panel.hidden = closeButton.hidden = false;
+        heading.focus();
+        const ok = await fetch("/health").then((response) => response.ok, () => false);
+        health.role = ok ? "status" : "alert";
+        health.textContent = ok ? "● Service opérationnel" : "Service indisponible pour le moment.";
+      } catch {
+        error.textContent = "Connexion impossible. Réessayez dans un instant.";
+      } finally {
+        submit.disabled = false;
+      }
+    };
+    </script>
+  </body>
+</html>

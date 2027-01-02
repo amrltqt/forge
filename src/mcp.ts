@@ -35,7 +35,7 @@ export function mcp(
   businessToken: string,
   tools: (business: boolean) => object[],
   call: (business: boolean, name: string, args: unknown) => Promise<unknown>,
-): { handle: (req: Request) => Promise<Response>; notify: () => void } {
+) {
   if (!adminToken || !businessToken || adminToken === businessToken) {
     throw new Error("MCP requires two distinct, non-empty Bearer tokens");
   }
@@ -137,16 +137,19 @@ export function mcp(
     }
   }
 
-  async function handle(req: Request): Promise<Response> {
-    const url = new URL(req.url);
+  function role(req: Request) {
+    const bearer = /^Bearer +([^\s]+)$/i.exec(req.headers.get("authorization") ?? "");
+    if (bearer?.[1] === businessToken) return "business";
+    if (bearer?.[1] === adminToken) return "admin";
+  }
+
+  async function handle(req: Request, url: URL): Promise<Response> {
     const route = /^(\/sse)?(\/admin)?\/mcp$/.exec(url.pathname);
     if (!route) return new Response(null, { status: 404 });
 
     const [, sse, admin] = route;
     const business = !admin;
-    const token = business ? businessToken : adminToken;
-    const bearer = /^Bearer +([^\s]+)$/i.exec(req.headers.get("authorization") ?? "");
-    if (bearer?.[1] !== token) {
+    if (role(req) !== (business ? "business" : "admin")) {
       return new Response(null, { status: 401, headers: { "www-authenticate": "Bearer" } });
     }
 
@@ -205,5 +208,5 @@ export function mcp(
     }
   }
 
-  return { handle, notify };
+  return { handle, notify, role };
 }

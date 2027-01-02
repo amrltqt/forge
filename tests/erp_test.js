@@ -49,6 +49,57 @@ async function database(test) {
   }
 }
 
+Deno.test("Health checks the registry and returns no diagnostics", () =>
+  database((start) =>
+    start(async (_admin, _user, _open, sql, origin) => {
+      async function check(status) {
+        const response = await fetch(origin + "/health");
+        assert.equal(response.status, status);
+        assert.equal(response.headers.get("cache-control"), "no-store");
+        assert.equal(await response.text(), "");
+      }
+      await check(200);
+      await sql`alter table _changes rename to unavailable`;
+      await check(503);
+      await sql`alter table unavailable rename to _changes`;
+      await check(200);
+    })
+  ));
+
+Deno.test("Connection settings require a Bearer token and only expose that role's paths", () =>
+  database((start) =>
+    start(async (_admin, _user, _open, _sql, origin) => {
+      const page = await fetch(origin);
+      const html = await page.text();
+      assert.equal(page.status, 200);
+      assert.match(html, /type="password"/);
+      assert.doesNotMatch(html, /\/mcp|ADMIN_TOKEN|BUSINESS_TOKEN|DATABASE_URL/);
+      assert.equal(page.headers.get("cache-control"), "no-store");
+      assert.match(page.headers.get("content-security-policy"), /frame-ancestors 'none'/);
+      async function settings(authorization) {
+        const response = await fetch(origin, { method: "POST", headers: { authorization } });
+        assert.equal(response.headers.get("cache-control"), "no-store");
+        assert.equal(response.headers.get("set-cookie"), null);
+        return response;
+      }
+      for (const header of ["", "Bearer invalid", "Basic user"]) {
+        const response = await settings(header);
+        assert.equal(response.status, 401);
+        assert.equal(await response.text(), "");
+      }
+      assert.deepEqual(await (await settings("Bearer user")).json(), {
+        name: "forge_business",
+        path: "/mcp",
+        sse: "/sse/mcp",
+      });
+      assert.deepEqual(await (await settings("Bearer admin")).json(), {
+        name: "forge_admin",
+        path: "/admin/mcp",
+        sse: "/sse/admin/mcp",
+      });
+    })
+  ));
+
 const permanent = ["actions.list", "actions.run"];
 const action = (name, parameters, code, exposed = true) => ({
   op: "action.put",

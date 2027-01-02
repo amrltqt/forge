@@ -32,8 +32,13 @@ conversation.
 
 ## Connecter un autre client MCP
 
-Pour démarrer le serveur seul, lancer `./start`. Il crée `.env` au premier démarrage et affiche les
-URL locales. Configurer une connexion avec l’en-tête `Authorization: Bearer <jeton>`.
+Pour démarrer le serveur seul, lancer `./start`. Il crée `.env` au premier démarrage. Ouvrir
+[Forge](http://127.0.0.1:8787/) et saisir le jeton du rôle voulu. La page affiche les URL de ce rôle
+et permet de copier une URL seule ou la configuration Codex complète, jeton inclus. Le jeton reste
+dans la mémoire de la page jusqu’à la déconnexion ou au rechargement. La déconnexion ne vide pas le
+presse-papiers et ne révoque pas le jeton.
+
+Pour une connexion manuelle, utiliser l’en-tête `Authorization: Bearer <jeton>`.
 
 | Usage                  | URL HTTP     | URL SSE          | Jeton dans `.env` |
 | ---------------------- | ------------ | ---------------- | ----------------- |
@@ -48,6 +53,19 @@ Forge uniquement sur la machine locale.
 Conserver `.env` et `.codex/config.toml` privés. Réserver l’administration à un agent de confiance.
 Ce POC exécute une seule instance par base, avec des appels sérialisés. `docker compose down` arrête
 les services en conservant les données.
+
+## Héberger sur Coolify
+
+Créer une application depuis ce dépôt Git avec la stratégie Docker Compose et le seul fichier
+`/compose.yaml`. Le fichier `compose.override.yaml` publie le port pour le développement local.
+Utiliser une application par client, avec trois valeurs distinctes générées chacune par
+`openssl rand -hex 32` pour `POSTGRES_PASSWORD`, `ADMIN_TOKEN` et `BUSINESS_TOKEN`. Conserver ces
+valeurs lors des redéploiements.
+
+Associer le domaine HTTPS au service `forge` sur le port interne `8787`. Déployer, puis ouvrir le
+domaine et saisir un jeton. Transmettre uniquement le jeton métier aux utilisateurs de
+l’application. Le contrôle Docker appelle `GET /health`. Cette route publique renvoie un corps vide
+et le statut `200` si Forge peut lire le registre PostgreSQL en trois secondes, sinon `503`.
 
 ## Premier changement
 

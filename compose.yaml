@@ -19,7 +19,13 @@ services:
       DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD}@postgres:5432/forge
       ADMIN_TOKEN: ${ADMIN_TOKEN:?Set ADMIN_TOKEN}
       BUSINESS_TOKEN: ${BUSINESS_TOKEN:?Set BUSINESS_TOKEN}
-    ports:
-      - "127.0.0.1:8787:8787"
+    expose: ["8787"]
+    healthcheck:
+      test: ["CMD", "deno", "eval", "if (!(await fetch('http://127.0.0.1:8787/health')).ok) Deno.exit(1)"]
+      interval: 15s
+      start_period: 10s
+      start_interval: 2s
+      timeout: 5s
+      retries: 3
 volumes:
   forge02:

@@ -17,5 +17,6 @@ case "$address" in
   *) echo "Forge doit écouter sur 127.0.0.1." >&2; exit 1 ;;
 esac
 
+echo "Accès   http://$address/"
 echo "Métier  http://$address/mcp        (BUSINESS_TOKEN)"
 echo "Admin   http://$address/admin/mcp  (ADMIN_TOKEN)"
