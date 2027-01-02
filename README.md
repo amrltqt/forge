@@ -1,4 +1,4 @@
-# Forge 0.2
+# Forge 0.3
 
 Un agent de codage construit une application métier via MCP. Il envoie un changement qui crée des
 tables PostgreSQL et installe des actions TypeScript. Les utilisateurs peuvent appeler les actions
@@ -79,17 +79,21 @@ d’administration.
   "parent": null,
   "operations": [
     {
-      "op": "model.put",
-      "name": "Quote",
-      "fields": { "totalCents": "integer" }
+      "op": "sql.migrate",
+      "sql": "create table quotes (id bigint generated always as identity primary key, total_cents integer not null check (total_cents > 0))"
     },
     {
       "op": "action.put",
       "name": "create_quote",
       "description": "Créer un devis en centimes",
-      "parameters": { "totalCents": "integer" },
+      "inputSchema": {
+        "type": "object",
+        "properties": { "totalCents": { "type": "integer", "minimum": 1 } },
+        "required": ["totalCents"],
+        "additionalProperties": false
+      },
       "exposed": true,
-      "code": "export async function run({ input, db }) { if (input.totalCents <= 0) throw Error('Montant invalide'); return await db.Quote.create(input); }"
+      "code": "export async function run({ input, db }) { const [quote] = await db.query('insert into quotes(total_cents) values ($1) returning *', [input.totalCents]); return quote; }"
     }
   ]
 }
@@ -103,25 +107,35 @@ montant. Si le client affiche déjà `create_quote`, on peut aussi l’appeler d
 
 - Chaque changement indique le dernier `head` comme `parent`. Une erreur annule tout le lot.
   Renvoyer le même changement avec le même identifiant est sans effet.
-- `model.put` attend la définition complète. Champs disponibles — `string`, `integer`, `string?`,
-  `integer?` et `{"references":"Quote"}`. Après création, seuls les ajouts de champs facultatifs
-  sont admis. Forge génère `id`.
-- `action.put` remplace une action. Elle reste privée si `exposed` est absent ou faux. Les noms
-  `actions_list` et `actions_run` sont réservés. `app.describe` avec `{"name":"create_quote"}`
-  renvoie aussi sa source. Une action dispose de `await db.Quote.create(data)`, `get(id)`,
-  `update(id, patch)`, `findMany(filter)`, `search(field, text, filter)` et
-  `await actions.autre(input)`. Les sous-appels partagent la transaction et le délai de 1,5 seconde.
-  Le worker n’a aucun accès direct au disque, au réseau ou aux variables d’environnement.
-- `await db.Client.update(id, { telephone })` modifie le téléphone et conserve les autres champs.
-  `await db.Note.search("texte", "réfection", { clientId })` cherche une sous-chaîne littérale dans
-  PostgreSQL en ignorant la casse et les accents. Omettre le filtre pour chercher chez tous les
-  clients.
+- `sql.migrate` exécute un script PostgreSQL dans la transaction du changement. Définir les tables,
+  index, contraintes et fonctions dans `public`. Forge gère la transaction et conserve son journal
+  dans `forge._changes`.
+- `action.put` remplace une action. Décrire ses arguments avec `inputSchema` (JSON Schema), et
+  éventuellement sa réponse avec `outputSchema`. Elle reste privée si `exposed` est absent ou faux.
+  Les noms `actions_list` et `actions_run` sont réservés. `app.describe` avec
+  `{"name":"create_quote"}` renvoie aussi sa source.
+- `await db.query(sql, params)` renvoie un tableau de lignes. Utiliser une instruction par appel et
+  `RETURNING` pour lire les valeurs écrites. Lier les valeurs à `$1`, `$2`, etc. avec des chaînes,
+  nombres, booléens ou `null`. Les valeurs `numeric` sont renvoyées en chaînes. Un appel à
+  `await actions.autre(input)` partage la transaction et le délai de 1,5 seconde. Lever une erreur
+  annule les écritures. Une action avec `annotations.readOnlyHint` à `true` démarre une transaction
+  en lecture seule.
+- `app.instructions` définit le champ `text` transmis aux clients métier à la connexion.
 - `changes.list` renvoie le journal dans l’ordre, éventuellement après un identifiant avec
   `{"after":"001_devis"}`. Pour reconstruire l’application, soumettre chaque changement à
   `changes.push` sur une base vide. Les données métier restent sur l’instance d’origine.
 
+## PostgreSQL
+
+Utiliser une instance PostgreSQL dédiée par application. Le compte de démarrage de `DATABASE_URL`
+provisionne deux rôles de connexion distincts. Le rôle admin crée le schéma et exécute les
+migrations. Le rôle métier peut lire et écrire dans les tables créées dans `public` par ces
+migrations. Lors d’une reprise de tables existantes, transférer leur propriété au rôle admin et
+accorder au rôle métier les droits de lecture, écriture et utilisation des séquences. Le journal de
+Forge 0.2 utilise un format différent. La version 0.3 démarre avec un nouveau journal.
+
 ## Vérifier
 
-Avec Deno 2.9.9 et `TEST_DATABASE_URL` pointant vers une base PostgreSQL 17 de test, exécuter
-`deno task test`. Le [scénario MCP](tests/erp_test.js) ajoute des acomptes à un devis existant,
-vérifie le solde et rejoue le journal.
+Avec Deno 2.9.9 et `TEST_DATABASE_URL` pointant vers une base PostgreSQL 17 de test avec les droits
+de création de bases et de rôles, exécuter `deno task test`. Le [scénario MCP](tests/erp_test.js)
+ajoute des acomptes à un devis existant, vérifie le solde et rejoue le journal.

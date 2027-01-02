@@ -35,6 +35,7 @@ export function mcp(
   businessToken: string,
   tools: (business: boolean) => object[],
   call: (business: boolean, name: string, args: unknown) => Promise<unknown>,
+  instructions: () => string,
 ) {
   if (!adminToken || !businessToken || adminToken === businessToken) {
     throw new Error("MCP requires two distinct, non-empty Bearer tokens");
@@ -101,8 +102,13 @@ export function mcp(
     switch (method) {
       case "initialize":
         return rpcResult(id, {
-          protocolVersion: streamable ? "2025-06-18" : PROTOCOL_VERSION,
-          serverInfo: { name: business ? "forge-business" : "forge-admin", version: "0.2.0" },
+          protocolVersion: streamable
+            ? (isRecord(params) && params.protocolVersion === "2025-11-25"
+              ? "2025-11-25"
+              : "2025-06-18")
+            : PROTOCOL_VERSION,
+          instructions: business ? instructions() || undefined : undefined,
+          serverInfo: { name: business ? "forge-business" : "forge-admin", version: "0.3.0" },
           capabilities: { tools: { listChanged: business } },
         });
       case "ping":
@@ -120,7 +126,12 @@ export function mcp(
         try {
           const { arguments: args = {} } = params;
           const value = await call(business, params.name, args);
+          const tool = tools(business).find((t) => "name" in t && t.name === params.name);
+          const structuredContent = tool && "outputSchema" in tool
+            ? (Array.isArray(value) ? { result: value } : value)
+            : undefined;
           return rpcResult(id, {
+            structuredContent,
             content: [{ type: "text", text: JSON.stringify(value) ?? "null" }],
           });
         } catch (error) {
@@ -144,7 +155,7 @@ export function mcp(
   }
 
   async function handle(req: Request, url: URL): Promise<Response> {
-    const route = /^(\/sse)?(\/admin)?\/mcp$/.exec(url.pathname);
+    const route = /^(\/sse)?(\/admin)?\/mcp$/.exec(url.pathname.replace(/\/$/, ""));
     if (!route) return new Response(null, { status: 404 });
 
     const [, sse, admin] = route;
@@ -154,7 +165,7 @@ export function mcp(
     }
 
     if (req.method === "GET" && (sse || business)) {
-      return openSse(req.signal, business, sse ? url.pathname : undefined);
+      return openSse(req.signal, business, sse ? url.pathname.replace(/\/$/, "") : undefined);
     }
     if (req.method !== "POST") {
       const allow = sse || business ? "GET, POST" : "POST";

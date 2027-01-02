@@ -1,7 +1,7 @@
 /// <reference lib="deno.worker" />
 
 type ResolveRequest = { name: string; input: unknown };
-type DatabaseRequest = { model: string; method: string; args: unknown[] };
+type DatabaseRequest = { sql: string; params: unknown[] };
 export type Invocation = { code: string } | ResolveRequest;
 export type WorkerMessage =
   | { result: unknown }
@@ -48,7 +48,7 @@ function runAction(
     const reply = parse(data);
     const call = pending.get(reply.id);
     pending.delete(reply.id);
-    if ("error" in reply) call?.reject(new Error(reply.error));
+    if ("error" in reply) call?.reject(Object.assign(new Error(reply.error), { code: reply.code }));
     else call?.resolve(reply.value);
   };
 
@@ -61,20 +61,9 @@ function runAction(
     return call.promise;
   }
 
-  const db = new Proxy(Object.create(null), {
-    get(_, model) {
-      if (typeof model !== "string" || model === "then") return;
-      const call = (method: string, ...args: unknown[]) => request({ model, method, args });
-      return {
-        get: (id: unknown) => call("get", id),
-        create: (data: unknown) => call("create", data),
-        update: (id: string, patch: unknown) => call("update", id, patch),
-        search: (field: string, text: string, filter = {}) => call("search", field, text, filter),
-        findMany: (filter?: unknown) =>
-          filter === undefined ? call("findMany") : call("findMany", filter),
-      };
-    },
-  });
+  const db = {
+    query: (sql: string, params: unknown[] = []) => request({ sql, params }),
+  };
 
   async function invoke(name: string, input: unknown, path: string[]): Promise<unknown> {
     const chain = [...path, name];

@@ -1,22 +1,50 @@
 import { isDeepStrictEqual } from "node:util";
 import type postgres from "postgres";
-import { type Data, type Fields, fields, identifier, object, putModel } from "./models.ts";
+import { Ajv, type ValidateFunction } from "ajv";
+import { migrate } from "./database.ts";
 import { checkCode } from "./runtime.ts";
 
-type Model = { op: "model.put"; name: string; fields: Fields };
+export type Data = Record<string, unknown>;
+
+export function object(value: unknown, allowed?: string[]): asserts value is Data {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw Error("Expected an object");
+  }
+  for (const key of Object.keys(value)) {
+    if (allowed && !allowed.includes(key)) throw Error("Unexpected field: " + key);
+  }
+}
+
+export function identifier(name: unknown): asserts name is string {
+  if (typeof name !== "string" || !/^[A-Za-z][A-Za-z0-9_]{0,55}$/.test(name) || name === "then") {
+    throw Error("Invalid name: " + String(name));
+  }
+}
+
+type Migration = { op: "sql.migrate"; sql: string };
+type Instructions = { op: "app.instructions"; text: string };
+const ajv = new Ajv({
+  strict: false,
+  validateFormats: false,
+  ownProperties: true,
+  addUsedSchema: false,
+});
 type Action = {
   op: "action.put";
   name: string;
-  parameters: Fields;
+  inputSchema: Data;
+  outputSchema?: Data;
+  annotations?: Data;
+  _meta?: Data;
   description: string;
   code: string;
   exposed?: boolean;
 };
-type Operation = Model | Action;
+type Operation = Migration | Instructions | Action;
 type Change = { id: string; parent: string | null; operations: Operation[] };
 
 const text = { type: "string" };
-const scalar = { enum: ["string", "integer", "string?", "integer?"] };
+
 function tool(name: string, description: string, properties: Data, required: string[] = []) {
   return {
     name,
@@ -28,33 +56,28 @@ const operation = {
   oneOf: [
     {
       type: "object",
-      required: ["op", "name", "fields"],
+      required: ["op", "sql"],
       additionalProperties: false,
-      properties: {
-        op: { const: "model.put" },
-        name: text,
-        fields: {
-          type: "object",
-          additionalProperties: {
-            anyOf: [scalar, {
-              type: "object",
-              required: ["references"],
-              properties: { references: text },
-              additionalProperties: false,
-            }],
-          },
-        },
-      },
+      properties: { op: { const: "sql.migrate" }, sql: text },
     },
     {
       type: "object",
-      required: ["op", "name", "description", "parameters", "code"],
+      required: ["op", "text"],
+      additionalProperties: false,
+      properties: { op: { const: "app.instructions" }, text },
+    },
+    {
+      type: "object",
+      required: ["op", "name", "description", "inputSchema", "code"],
       additionalProperties: false,
       properties: {
         op: { const: "action.put" },
         name: text,
         description: text,
-        parameters: { type: "object", additionalProperties: scalar },
+        inputSchema: { type: "object" },
+        outputSchema: { type: "object" },
+        annotations: { type: "object" },
+        _meta: { type: "object" },
         code: text,
         exposed: { type: "boolean" },
       },
@@ -65,30 +88,33 @@ const operation = {
 const guide = {
   workflow:
     "Submit {id, parent: head, operations} to changes.push. Use a new id per change. Operations run in order, all or none. An identical retry is safe. On a stale parent, read app.describe and reconcile before retrying.",
-  models:
-    'model.put takes name and the full fields map. Forge generates a string id. Types: string, integer (32-bit), string?, integer? or {"references":"Model"} for a required foreign key to an existing model. Only optional fields can be added later. Omitted optional columns read as null.',
+  migrations:
+    "sql.migrate takes sql, a PostgreSQL script. Use for tables, indexes, functions and constraints. No transaction commands. app.instructions takes text for MCP clients.",
   actions:
-    "action.put replaces name, description, parameters, code and exposed (default false). Parameters use the same scalar types, no references. Omit optional inputs. Use letters first, then letters, digits or underscores, up to 56 characters. Avoid then, actions_list and actions_run.",
+    "action.put replaces name, description, inputSchema (JSON Schema object), code and exposed (default false). Optional outputSchema, annotations and _meta. Use letters first, then letters, digits or underscores, up to 56 characters.",
   runtime:
-    "Export async function run({input, db, actions}) in self-contained TypeScript. Return JSON. Await every call. Nested actions.other(input) share a transaction and 1.5 s deadline. Throw to roll back. No network, filesystem, environment or raw SQL. Use new Date().toISOString() for UTC.",
-  db: {
-    "db.Model.create(data)": "Insert and return the row including id.",
-    "db.Model.get(id)": "Return one row or null.",
-    "db.Model.update(id, patch)":
-      "Change only supplied fields and return the row. Omit id from patch. Missing row throws.",
-    "db.Model.findMany(filter?)": "Return rows matching all field equalities. No guaranteed order.",
-    "db.Model.search(field, text, filter?)":
-      'Literal substring on a string column in PostgreSQL, ignoring case and accents. Optional equality filter. Example: await db.Note.search("body", input.query, {clientId: input.clientId}).',
-  },
+    "Export async function run({input,db,actions}) in self-contained TypeScript. Await every call. Nested actions.other(input) share a transaction and 1.5 s deadline. Throw to roll back. No network, filesystem or environment.",
+  db:
+    "await db.query(sql, params = []) returns rows. One SELECT, WITH, INSERT, UPDATE, DELETE, MERGE, LOCK or VALUES statement. Bind all values as $1, $2 etc. Pass strings, numbers, booleans or null. Use RETURNING for writes. NUMERIC values are strings.",
   example: [
-    { op: "model.put", name: "Task", fields: { title: "string" } },
+    {
+      op: "sql.migrate",
+      sql:
+        "create table tasks (id bigint generated always as identity primary key, title text not null)",
+    },
     {
       op: "action.put",
       name: "add_task",
       description: "Create a task",
-      parameters: { title: "string" },
+      inputSchema: {
+        type: "object",
+        properties: { title: { type: "string" } },
+        required: ["title"],
+        additionalProperties: false,
+      },
       exposed: true,
-      code: "export async function run({ db, input }) { return await db.Task.create(input); }",
+      code:
+        'export async function run({db,input}) { const [row]=await db.query("insert into tasks(title) values ($1) returning *",[input.title]); return row; }',
     },
   ],
   use:
@@ -115,7 +141,7 @@ export const businessTools = [
 export const adminTools = [
   tool(
     "app.describe",
-    "Start here. Read the current application, head, models, action signatures and complete Forge authoring guide with examples. No repository needed. Pass name for a single action's source.",
+    "Start here. Read the current application, head, instructions, action signatures and complete Forge authoring guide with examples. No repository needed. Pass name for a single action's source.",
     { name: text },
   ),
   tool("changes.list", "Read accepted changes in order, optionally after a change id.", {
@@ -135,17 +161,35 @@ export const adminTools = [
 
 function validateOperation(value: unknown): asserts value is Operation {
   object(value);
-  identifier(value.name);
-  if (value.op === "model.put") {
-    object(value, ["op", "name", "fields"]);
-    fields(value.fields, true);
+  if (value.op === "sql.migrate") {
+    object(value, ["op", "sql"]);
+  } else if (value.op === "app.instructions") {
+    object(value, ["op", "text"]);
+    if (typeof value.text !== "string") throw Error("Expected instructions");
   } else if (value.op === "action.put") {
+    identifier(value.name);
     // Codex normalizes dots in MCP tool names to underscores.
     if (value.name === "actions_list" || value.name === "actions_run") {
       throw Error("Reserved action name");
     }
-    object(value, ["op", "name", "description", "parameters", "code", "exposed"]);
-    fields(value.parameters);
+    object(value, [
+      "op",
+      "name",
+      "description",
+      "inputSchema",
+      "code",
+      "exposed",
+      "outputSchema",
+      "annotations",
+      "_meta",
+    ]);
+    object(value.inputSchema);
+    if (value.inputSchema.type !== "object" || value.inputSchema.$async) {
+      throw Error("Expected object inputSchema");
+    }
+    for (const key of ["outputSchema", "annotations", "_meta"]) {
+      if (key in value) object(value[key]);
+    }
     if (
       typeof value.description !== "string" || typeof value.code !== "string" ||
       ("exposed" in value && typeof value.exposed !== "boolean")
@@ -154,19 +198,24 @@ function validateOperation(value: unknown): asserts value is Operation {
 }
 
 export async function registry(sql: postgres.Sql) {
-  await sql`create table if not exists _changes (
+  await sql`create schema if not exists forge`;
+  await sql`create table if not exists forge._changes (
     position bigint generated always as identity primary key,
     id text unique not null, parent text unique nulls not distinct, operations jsonb not null
   )`;
   const history = Array.from(
-    await sql<Change[]>`select id,parent,operations from _changes order by position`,
+    await sql<Change[]>`select id,parent,operations from forge._changes order by position`,
   );
-  const models = new Map<string, Fields>();
+  const validators = new Map<string, ValidateFunction>();
+  const app = { instructions: "" };
   const actions = new Map<string, Action>();
   // Fold accepted definitions in order. Never run DDL or user code on startup.
   function remember(op: Operation) {
-    if (op.op === "model.put") models.set(op.name, op.fields);
-    else actions.set(op.name, op);
+    if (op.op === "app.instructions") app.instructions = op.text;
+    if (op.op === "action.put") {
+      validators.set(op.name, ajv.compile(op.inputSchema));
+      actions.set(op.name, op);
+    }
   }
   for (const change of history) change.operations.forEach(remember);
 
@@ -182,7 +231,7 @@ export async function registry(sql: postgres.Sql) {
       }
       return {
         head,
-        models: Object.fromEntries(models),
+        ...app,
         actions: Array.from(actions.values(), ({ code: _, op: __, ...signature }) => signature),
         guide,
       };
@@ -208,13 +257,16 @@ export async function registry(sql: postgres.Sql) {
     if ((parent !== null && typeof parent !== "string") || parent !== head) {
       throw Error("Stale parent, expected " + head);
     }
-    const next = new Map(models);
+
     await sql.begin(async (tx) => {
       for (const [index, op] of operations.entries()) {
         try {
           validateOperation(op);
-          if (op.op === "model.put") await putModel(tx, next, op.name, op.fields);
-          else await checkCode(op.code);
+          if (op.op === "sql.migrate") await migrate(tx, op.sql);
+          if (op.op === "action.put") {
+            ajv.compile(op.inputSchema);
+            await checkCode(op.code);
+          }
         } catch (error) {
           throw Error(
             "operations[" + index + "]: " +
@@ -222,7 +274,7 @@ export async function registry(sql: postgres.Sql) {
           );
         }
       }
-      await tx`insert into _changes(id,parent,operations) values (${id},${parent},${
+      await tx`insert into forge._changes(id,parent,operations) values (${id},${parent},${
         tx.json(operations)
       })`;
     });
@@ -234,5 +286,5 @@ export async function registry(sql: postgres.Sql) {
     if (changed) notify();
     return { id };
   }
-  return { models, actions, admin };
+  return { app, validators, actions, admin };
 }

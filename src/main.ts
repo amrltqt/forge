@@ -1,25 +1,34 @@
-import postgres from "postgres";
-import { adminTools, businessTools, registry } from "./changes.ts";
-import { database, object, schema, validate } from "./models.ts";
+import type postgres from "postgres";
+import { adminTools, businessTools, object, registry } from "./changes.ts";
+import { connect, query } from "./database.ts";
 import { runAction } from "./runtime.ts";
 import { mcp } from "./mcp.ts";
 import page from "./index.html" with { type: "text" };
 
-export async function forge(sql: postgres.Sql, adminToken: string, businessToken: string) {
-  const { models, actions, admin } = await registry(sql);
+export async function forge(
+  sql: postgres.Sql,
+  adminToken: string,
+  businessToken: string,
+  runtime: postgres.Sql,
+) {
+  const { app, validators, actions, admin } = await registry(sql);
   function resolve(name: string, input: unknown) {
     const action = actions.get(name);
     if (!action) throw Error("Unknown action: " + name);
-    validate(action.parameters, input);
+    object(input);
+    const check = validators.get(name)!;
+    if (!check(input)) {
+      throw Error(
+        "Invalid input: " + check.errors?.map((e) => e.instancePath + " " + e.message).join(", "),
+      );
+    }
     return { code: action.code, input };
   }
 
   function exposedActions() {
-    return Array.from(actions.values()).filter((a) => a.exposed).map((a) => ({
-      name: a.name,
-      description: a.description,
-      inputSchema: schema(a.parameters),
-    }));
+    return Array.from(actions.values()).filter((a) => a.exposed).map((
+      { op: _, exposed: __, code: ___, ...tool },
+    ) => tool);
   }
 
   // A single instance serializes both changes and the full read/write cycle of an action.
@@ -45,11 +54,26 @@ export async function forge(sql: postgres.Sql, adminToken: string, businessToken
         }
         if (!actions.get(action)?.exposed) throw Error("Unknown tool");
         object(input);
-        return await sql.begin((tx) => runAction(action, input, resolve, database(tx, models)));
+        const mode = actions.get(action)?.annotations?.readOnlyHint === true
+          ? "isolation level repeatable read, read only"
+          : "";
+        return await runtime.begin(mode, async (tx) => {
+          await tx`set local statement_timeout = '1500ms'`;
+          const result = await runAction(
+            action,
+            input,
+            resolve,
+            (sql, params) => query(tx, sql, params),
+          );
+          // Detect aborted transactions even if action code caught a database error.
+          await tx`select 1`;
+          return result;
+        });
       });
       tail = task.then(() => {}, () => {});
       return task;
     },
+    () => app.instructions,
   );
   // Share an outstanding probe if PostgreSQL is slow or unreachable.
   let probe: Promise<boolean> | undefined;
@@ -60,7 +84,10 @@ export async function forge(sql: postgres.Sql, adminToken: string, businessToken
       if (req.method !== "GET") {
         return new Response(null, { status: 405, headers: { allow: "GET" } });
       }
-      probe ??= sql`select 1 from _changes limit 1`.then(() => true, () => false)
+      probe ??= Promise.all([sql`select 1 from forge._changes limit 1`, runtime`select 1`]).then(
+        () => true,
+        () => false,
+      )
         .finally(() => probe = undefined);
       let timer: ReturnType<typeof setTimeout> | undefined;
       const timeout = new Promise<false>((resolve) => timer = setTimeout(resolve, 3000, false));
@@ -99,11 +126,12 @@ export async function forge(sql: postgres.Sql, adminToken: string, businessToken
 if (import.meta.main) {
   const url = Deno.env.get("DATABASE_URL");
   if (!url) throw Error("Set DATABASE_URL");
-  const sql = postgres(url, { max: 1, prepare: false, onnotice() {} });
+  const [sql, runtime] = await connect(url);
   const handle = await forge(
     sql,
     Deno.env.get("ADMIN_TOKEN") ?? "",
     Deno.env.get("BUSINESS_TOKEN") ?? "",
+    runtime,
   );
-  Deno.serve({ port: 8787 }, handle);
+  Deno.serve({ port: Number(Deno.env.get("PORT") ?? 8787) }, handle);
 }

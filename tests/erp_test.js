@@ -1,5 +1,6 @@
 import { strict as assert } from "node:assert";
 import postgres from "postgres";
+import { connect as provision } from "../src/database.ts";
 import { forge } from "../src/main.ts";
 import { connect } from "./client.js";
 
@@ -9,16 +10,14 @@ if (!url) throw Error("Set TEST_DATABASE_URL to a disposable PostgreSQL database
 async function database(test) {
   const schema = "test_" + crypto.randomUUID().replaceAll("-", "");
   const root = postgres(url, { onnotice() {} });
-  await root`create schema ${root(schema)}`;
+  await root`create database ${root(schema)}`;
+  const target = new URL(url);
+  target.pathname = "/" + schema;
+  const [{ oid }] = await root`select oid from pg_database where datname=${schema}`;
   async function start(run) {
-    const sql = postgres(url, {
-      max: 1,
-      prepare: false,
-      connection: { search_path: schema },
-      onnotice() {},
-    });
+    const [sql, runtime] = await provision(target.href);
     try {
-      const handle = await forge(sql, "admin", "user");
+      const handle = await forge(sql, "admin", "user", runtime);
       const server = Deno.serve({ hostname: "127.0.0.1", port: 0, onListen() {} }, handle);
       const origin = "http://127.0.0.1:" + server.addr.port;
       const clients = [];
@@ -38,13 +37,17 @@ async function database(test) {
         await server.shutdown();
       }
     } finally {
+      await runtime.end();
       await sql.end();
     }
   }
   try {
     await test(start);
   } finally {
-    await root`drop schema ${root(schema)} cascade`;
+    await root`drop database ${root(schema)}`;
+    for (const kind of ["admin", "runtime"]) {
+      await root`drop role if exists ${root("forge_" + kind + "_" + oid)}`;
+    }
     await root.end();
   }
 }
@@ -59,9 +62,9 @@ Deno.test("Health checks the registry and returns no diagnostics", () =>
         assert.equal(await response.text(), "");
       }
       await check(200);
-      await sql`alter table _changes rename to unavailable`;
+      await sql`alter table forge._changes rename to unavailable`;
       await check(503);
-      await sql`alter table unavailable rename to _changes`;
+      await sql`alter table forge.unavailable rename to _changes`;
       await check(200);
     })
   ));
@@ -105,7 +108,14 @@ const action = (name, parameters, code, exposed = true) => ({
   op: "action.put",
   name,
   description: name,
-  parameters,
+  inputSchema: {
+    type: "object",
+    properties: Object.fromEntries(
+      Object.entries(parameters).map(([k, type]) => [k, { type: type.replace("?", "") }]),
+    ),
+    required: Object.keys(parameters).filter((k) => !parameters[k].endsWith("?")),
+    additionalProperties: false,
+  },
   code,
   exposed,
 });
@@ -113,13 +123,17 @@ const quotes = {
   id: "001_devis",
   parent: null,
   operations: [
-    { op: "model.put", name: "Quote", fields: { totalCents: "integer" } },
+    {
+      op: "sql.migrate",
+      sql:
+        'create table "Quote"(id text primary key default gen_random_uuid()::text,"totalCents" integer not null)',
+    },
     action(
       "create_quote",
       { totalCents: "integer" },
       `export async function run({ input, db }) {
     if (input.totalCents <= 0) throw Error("Montant invalide");
-    return await db.Quote.create(input);
+    return (await db.query('insert into "Quote"("totalCents") values ($1) returning *',[input.totalCents]))[0];
   }`,
     ),
   ],
@@ -129,16 +143,15 @@ const payments = {
   parent: quotes.id,
   operations: [
     {
-      op: "model.put",
-      name: "Payment",
-      fields: { quoteId: { references: "Quote" }, amount: "integer" },
+      op: "sql.migrate",
+      sql: 'create table "Payment"(quote text references "Quote", amount integer not null)',
     },
     action(
       "get_balance",
       { quoteId: "string" },
       `export async function run({input,db}) {
-    const quote = await db.Quote.get(input.quoteId);
-    const payments = await db.Payment.findMany(input);
+    const [quote]=await db.query('select * from "Quote" where id=$1',[input.quoteId]);
+    const payments=await db.query('select * from "Payment" where quote=$1',[input.quoteId]);
     return payments.reduce((sum, p) => sum - p.amount, quote.totalCents);
   }`,
     ),
@@ -148,7 +161,7 @@ const payments = {
       `export async function run({input,db,actions}) {
     const balance = await actions.get_balance({quoteId: input.quoteId});
     if (input.amount <= 0 || input.amount > balance) throw Error("Montant invalide");
-    await db.Payment.create(input);
+    await db.query('insert into "Payment" values ($1,$2)',[input.quoteId,input.amount]);
     return balance - input.amount;
   }`,
     ),
@@ -228,14 +241,20 @@ Deno.test("Changes are atomic, idempotent and reject a stale parent", () =>
       assert.deepEqual(await push(quotes), { id: quotes.id });
       await assert.rejects(push({ ...quotes, operations: [broken] }), /already used/);
       const quote = await user.call("create_quote", { totalCents: 100 });
-      const add = (fields) => ({
+      const add = (sql) => ({
         id: "extend",
         parent: quotes.id,
-        operations: [{ op: "model.put", name: "Quote", fields }],
+        operations: [{ op: "sql.migrate", sql }],
       });
-      await assert.rejects(push(add({ totalCents: "string" })), /Cannot change/);
-      await assert.rejects(push(add({ totalCents: "integer", note: "string" })), /optional/);
-      const extend = add({ totalCents: "integer", note: "string?" });
+      await assert.rejects(
+        push(add('alter table "Quote" add column note text; commit')),
+        /operations/,
+      );
+      await assert.rejects(
+        push(add('alter table "Quote" add column note text not null')),
+        /operations/,
+      );
+      const extend = add('alter table "Quote" add column note text');
       await push(extend);
       assert.equal((await user.call("create_quote", { totalCents: 200 })).note, null);
       assert.equal((await sql`select * from "Quote" where id=${quote.id}`)[0].totalCents, 100);
@@ -303,7 +322,7 @@ Deno.test("MCP access, private composition, isolation, rollback and revocation",
       await assert.rejects(admin.call("actions.run", { name: "wrapped" }), /Unknown admin tool/);
       assert.deepEqual(await admin.call("app.describe", { name: "wrapped" }), wrapped);
       await assert.rejects(user.call("create_quote", { totalCents: 1 }), /Unknown tool/);
-      await assert.rejects(user.call("wrapped", { mode: 1 }), /Expected string/);
+      await assert.rejects(user.call("wrapped", { mode: 1 }), /must be string/);
       await assert.rejects(user.call("wrapped", { mode: "error" }), /cancelled/);
       await assert.rejects(user.call("wrapped", { mode: "env" }), /env access/);
       await assert.rejects(user.call("wrapped", { mode: "timeout" }), /timeout/);
@@ -372,101 +391,74 @@ Deno.test("Codex HTTP clients can install and call a tool with separate credenti
     })
   ));
 
-Deno.test("A client with a frozen tool list can build and use a CRM in one session", () =>
+Deno.test("Frozen MCP clients use SQL functions and nested inputs, with restricted data access", () =>
   database((start) =>
     start(async (admin, user) => {
       const [list, run] = await user.tools();
       const invoke = (name, input = {}) => user.call(run, { name, input });
       const { head, guide } = await admin.call("app.describe");
-      assert.ok(guide.db["db.Model.update(id, patch)"]);
-      assert.ok(guide.db["db.Model.search(field, text, filter?)"]);
+      assert.match(guide.db, /db.query/);
       const operations = [
         {
-          op: "model.put",
-          name: "Client",
-          fields: { nom: "string", telephone: "string?", email: "string?" },
+          op: "sql.migrate",
+          sql: `
+        create table notes(body text not null,price numeric(12,2));
+        create function find_notes(term text) returns setof notes language sql as $$
+          select * from notes where strpos(lower(body),lower(term))>0
+        $$;`,
         },
         {
-          op: "model.put",
-          name: "Note",
-          fields: { clientId: { references: "Client" }, texte: "string", date: "string" },
+          ...action(
+            "add_notes",
+            {},
+            `export async function run({db,input}){
+        for(const row of input.rows) await db.query("insert into notes values ($1,$2)",[row.body,row.price]);
+        return await db.query("select * from notes");
+      }`,
+          ),
+          inputSchema: {
+            type: "object",
+            required: ["rows"],
+            properties: {
+              rows: {
+                type: "array",
+                items: {
+                  type: "object",
+                  required: ["body", "price"],
+                  properties: { body: { type: "string" }, price: { type: "string" } },
+                },
+              },
+            },
+          },
         },
         action(
-          "creer_client",
-          { nom: "string", telephone: "string?" },
-          "export const run=({db,input})=>db.Client.create(input)",
+          "search_notes",
+          { term: "string" },
+          'export const run=({db,input})=>db.query("select * from find_notes($1)",[input.term])',
         ),
-        action(
-          "modifier_client",
-          { id: "string", email: "string?" },
-          `export async function run({db,input}) {
-        const {id,...patch}=input;
-        const client=await db.Client.update(id,patch);
-        if (!client.email.includes("@")) throw Error("Adresse invalide");
-        return client;
-      }`,
-        ),
-        action("lister_clients", {}, "export const run=({db})=>db.Client.findMany()"),
-        action(
-          "ajouter_note",
-          { clientId: "string", texte: "string" },
-          "export const run=({db,input})=>db.Note.create({...input,date:new Date().toISOString()})",
-        ),
-        action(
-          "consulter_client",
-          { clientId: "string" },
-          "export const run=({db,input})=>db.Note.findMany(input)",
-        ),
-        action(
-          "chercher_notes",
-          { mot: "string", clientId: "string?" },
-          `export const run=({db,input})=>{
-        const {mot,...filter}=input;
-        return db.Note.search("texte",mot,filter);
-      }`,
+        ...[
+          "select * from forge._changes",
+          "select 1; delete from notes",
+          "commit",
+          "drop table notes",
+          "select pg_read_file('postgresql.conf')",
+        ].map((sql, i) =>
+          action(
+            "forbidden" + i,
+            {},
+            "export const run=({db})=>db.query(" + JSON.stringify(sql) + ")",
+          )
         ),
       ];
-      await admin.call("changes.push", { id: "crm", parent: head, operations });
-      // Never refresh tools/list. Only use the two names available before publication.
-      const catalog = await user.call(list);
-      assert.deepEqual(catalog.map((a) => a.name), operations.slice(2).map((a) => a.name));
-      assert.ok(catalog.every((a) => a.inputSchema && !("code" in a)));
-      await assert.rejects(invoke("creer_client", {}), /Missing nom/);
-      const client = await invoke("creer_client", { nom: "Camille", telephone: "0100000000" });
-      const other = await invoke("creer_client", { nom: "Lou" });
-      const { id } = client;
-      assert.equal(client.email, null);
-      const note = await invoke("ajouter_note", {
-        clientId: id,
-        texte: "Réfection des JOINTS à 50%_net",
-      });
-      assert.equal(new Date(note.date).toISOString(), note.date);
-      const second = await invoke("ajouter_note", {
-        clientId: other.id,
-        texte: "REFECTION du robinet à 500 net",
-      });
-      await assert.rejects(
-        invoke("modifier_client", { id, email: "invalide" }),
-        /Adresse invalide/,
-      );
-      assert.deepEqual(
-        (await user.call(run, { name: "lister_clients" })).find((c) => c.id === id),
-        client,
-      );
-      const email = "camille@example.org";
-      assert.deepEqual(await invoke("modifier_client", { id, email }), { ...client, email });
-      assert.deepEqual(await invoke("consulter_client", { clientId: id }), [note]);
-      const search = (mot, clientId) => invoke("chercher_notes", { mot, clientId });
-      assert.deepEqual(await search("REFECTION DES joints"), [note]);
-      assert.deepEqual(await search("réfection", other.id), [second]);
-      assert.equal((await search("re\u0301fection")).length, 2);
-      assert.deepEqual(await search("%_"), [note]);
-      assert.deepEqual(await search("joints", other.id), []);
-      assert.deepEqual(await search("' OR true --"), []);
-      await assert.rejects(search("   "), /Expected search text/);
-      await assert.rejects(search("\u0301"), /Expected search text/);
-      await assert.rejects(invoke("modifier_client", { id }), /Empty patch/);
-      await assert.rejects(invoke("modifier_client", { id: "missing", email }), /Unknown record/);
-      assert.equal((await admin.call("changes.list")).length, 1);
+      await admin.call("changes.push", { id: "notes", parent: head, operations });
+      assert.equal((await user.call(list)).length, operations.length - 1);
+      await assert.rejects(invoke("add_notes", { rows: [{}] }), /Invalid input/);
+      const rows = [{ body: "L'évier à 50%_net", price: "4.20" }];
+      assert.deepEqual(await invoke("add_notes", { rows }), rows);
+      for (let i = 0; i < 5; i++) {
+        await assert.rejects(invoke("forbidden" + i), /SQL error|Expected one/);
+      }
+      assert.deepEqual(await invoke("search_notes", { term: "' OR true --" }), []);
+      assert.deepEqual(await invoke("search_notes", { term: "50%_NET" }), rows);
     })
   ));

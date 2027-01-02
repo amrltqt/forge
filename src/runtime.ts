@@ -1,7 +1,7 @@
 import type { Invocation, WorkerMessage } from "./worker.ts";
 
 type Resolve = (name: string, input: unknown) => { code: string; input: Record<string, unknown> };
-type Database = (model: string, method: string, args: unknown[]) => Promise<unknown>;
+type Database = (sql: string, params: unknown[]) => Promise<unknown>;
 
 export async function checkCode(code: string): Promise<void> {
   await execute({ code });
@@ -57,18 +57,19 @@ async function execute(invocation: Invocation, host?: { resolve: Resolve; db: Da
             value: host.resolve(message.name, message.input),
           });
         } else {
-          const { model, method, args } = message;
-          if (
-            typeof model !== "string" || typeof method !== "string" ||
-            !Array.isArray(args)
-          ) throw new Error("Invalid db call");
-          const value = await host.db(model, method, args);
+          const value = await host.db(message.sql, message.params);
           reply = JSON.stringify({ id: message.id, value: value ?? null });
         }
       } catch (error) {
+        const code = error instanceof Error && "code" in error ? error.code : undefined;
         reply = JSON.stringify({
           id: message.id,
-          error: error instanceof Error ? error.message : String(error),
+          code,
+          error: code
+            ? "SQL error " + code
+            : error instanceof Error
+            ? error.message
+            : String(error),
         });
       }
       if (active) port1.postMessage(reply);
