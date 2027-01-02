@@ -14,9 +14,9 @@ docker compose up -d --build --wait
 address=$(docker compose port forge 8787)
 case "$address" in
   127.0.0.1:*) ;;
-  *) echo "Forge doit écouter sur 127.0.0.1." >&2; exit 1 ;;
+  *) echo "Forge must listen on 127.0.0.1." >&2; exit 1 ;;
 esac
 
-echo "Accès   http://$address/"
-echo "Métier  http://$address/mcp        (BUSINESS_TOKEN)"
-echo "Admin   http://$address/admin/mcp  (ADMIN_TOKEN)"
+echo "Access   http://$address/"
+echo "Business http://$address/mcp        (BUSINESS_TOKEN)"
+echo "Admin    http://$address/admin/mcp  (ADMIN_TOKEN)"

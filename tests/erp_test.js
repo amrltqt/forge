@@ -120,7 +120,7 @@ const action = (name, parameters, code, exposed = true) => ({
   exposed,
 });
 const quotes = {
-  id: "001_devis",
+  id: "001_quote",
   parent: null,
   operations: [
     {
@@ -132,14 +132,14 @@ const quotes = {
       "create_quote",
       { totalCents: "integer" },
       `export async function run({ input, db }) {
-    if (input.totalCents <= 0) throw Error("Montant invalide");
+    if (input.totalCents <= 0) throw Error("Invalid amount");
     return (await db.query('insert into "Quote"("totalCents") values ($1) returning *',[input.totalCents]))[0];
   }`,
     ),
   ],
 };
 const payments = {
-  id: "002_acomptes",
+  id: "002_payments",
   parent: quotes.id,
   operations: [
     {
@@ -160,7 +160,7 @@ const payments = {
       { quoteId: "string", amount: "integer" },
       `export async function run({input,db,actions}) {
     const balance = await actions.get_balance({quoteId: input.quoteId});
-    if (input.amount <= 0 || input.amount > balance) throw Error("Montant invalide");
+    if (input.amount <= 0 || input.amount > balance) throw Error("Invalid amount");
     await db.query('insert into "Payment" values ($1,$2)',[input.quoteId,input.amount]);
     return balance - input.amount;
   }`,
@@ -172,7 +172,7 @@ async function pay(user, id) {
   const payment = (amount) => user.call("register_payment", { quoteId: id, amount });
   assert.equal(await payment(20000), 30000);
   assert.equal(await payment(10000), 20000);
-  await assert.rejects(payment(20100), /Montant invalide/);
+  await assert.rejects(payment(20100), /Invalid amount/);
   assert.equal(await user.call("get_balance", { quoteId: id }), 20000);
 }
 Deno.test("MCP creates quotes, installs payments live, restarts and replays without data", async () => {
@@ -453,7 +453,7 @@ Deno.test("Frozen MCP clients use SQL functions and nested inputs, with restrict
       await admin.call("changes.push", { id: "notes", parent: head, operations });
       assert.equal((await user.call(list)).length, operations.length - 1);
       await assert.rejects(invoke("add_notes", { rows: [{}] }), /Invalid input/);
-      const rows = [{ body: "L'évier à 50%_net", price: "4.20" }];
+      const rows = [{ body: "The sink at 50%_net", price: "4.20" }];
       assert.deepEqual(await invoke("add_notes", { rows }), rows);
       for (let i = 0; i < 5; i++) {
         await assert.rejects(invoke("forbidden" + i), /SQL error|Expected one/);

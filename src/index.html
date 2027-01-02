@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="fr">
+<html lang="en">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Forge · Connexion</title>
+    <title>Forge · Sign in</title>
     <style nonce="__NONCE__">
     * {
       box-sizing: border-box;
@@ -135,34 +135,34 @@
           <path fill="#f06423" d="M2 3h29l-6 7H2zm0 10h21l-6 7H2zm0 10h12l-6 7H2z"/>
         </svg>
         Forge
-        <button id="close" hidden>Déconnexion</button>
+        <button id="close" hidden>Sign out</button>
       </header>
       <form method="post" autocomplete="off">
-        <h1>Connexion à Forge</h1>
-        <p>Saisissez votre jeton pour obtenir les réglages de votre assistant.</p>
-        <label for="token">Jeton d’accès</label>
+        <h1>Sign in to Forge</h1>
+        <p>Enter your token to get your assistant settings.</p>
+        <label for="token">Access token</label>
         <input id="token" type="password" required autocomplete="off" spellcheck="false">
         <p id="error" role="alert"></p>
-        <button class="primary">Se connecter</button>
+        <button class="primary">Sign in</button>
       </form>
       <section hidden>
         <h1 tabindex="-1"></h1>
         <p id="health"></p>
-        <p>Dans votre assistant, ajoutez un serveur MCP avec cette URL et votre jeton Bearer.</p>
-        <label for="http">URL du serveur</label>
+        <p>In your assistant, add an MCP server with this URL and your Bearer token.</p>
+        <label for="http">Server URL</label>
         <div class="row">
           <output id="http"></output>
-          <button data-copy="http">Copier</button>
+          <button data-copy="http">Copy</button>
         </div>
         <details>
-          <summary>Mon assistant utilise SSE</summary>
+          <summary>My assistant uses SSE</summary>
           <div class="row">
             <output id="sse" aria-label="URL SSE"></output>
-            <button data-copy="sse">Copier</button>
+            <button data-copy="sse">Copy</button>
           </div>
         </details>
-        <button class="primary" id="codex">Copier pour Codex avec le jeton</button>
-        <p>Collez-la dans votre fichier privé <code>.codex/config.toml</code>. Gardez ce fichier hors de Git.</p>
+        <button class="primary" id="codex">Copy for Codex with the token</button>
+        <p>Paste it into your private <code>.codex/config.toml</code> file. Keep this file out of Git.</p>
         <p id="feedback" role="status"></p>
       </section>
     </main>
@@ -178,14 +178,14 @@
     const submit = form.querySelector("button");
     if (!window.isSecureContext) {
       field.disabled = submit.disabled = true;
-      error.textContent = "Ouvrez cette page en HTTPS pour vous connecter.";
+      error.textContent = "Open this page over HTTPS to sign in.";
     }
     async function copy(value) {
       try {
         await navigator.clipboard.writeText(value);
-        feedback.textContent = "Copié dans le presse-papiers.";
+        feedback.textContent = "Copied to clipboard.";
       } catch {
-        feedback.textContent = "Autorisez la copie dans votre navigateur.";
+        feedback.textContent = "Allow clipboard access in your browser.";
       }
     }
     for (const button of panel.querySelectorAll("[data-copy]")) {
@@ -218,7 +218,7 @@
           redirect: "error",
         });
         if (response.status === 401) {
-          error.textContent = "Jeton invalide. Vérifiez votre jeton d’accès.";
+          error.textContent = "Invalid token. Check your access token.";
           field.focus();
           return;
         }
@@ -234,15 +234,15 @@
             "http_headers = { Authorization = " + JSON.stringify(authorization) + " }",
           ].join("\n"));
         const heading = panel.querySelector("h1");
-        heading.textContent = name === "forge_business" ? "Accès métier" : "Accès administrateur";
+        heading.textContent = name === "forge_business" ? "Business access" : "Admin access";
         form.hidden = true;
         panel.hidden = closeButton.hidden = false;
         heading.focus();
         const ok = await fetch("/health").then((response) => response.ok, () => false);
         health.role = ok ? "status" : "alert";
-        health.textContent = ok ? "● Service opérationnel" : "Service indisponible pour le moment.";
+        health.textContent = ok ? "● Service operational" : "Service temporarily unavailable.";
       } catch {
-        error.textContent = "Connexion impossible. Réessayez dans un instant.";
+        error.textContent = "Cannot connect. Try again in a moment.";
       } finally {
         submit.disabled = false;
       }

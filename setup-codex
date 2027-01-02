@@ -8,7 +8,7 @@ if [ "${1:-}" = --business-only ]; then
 fi
 workspace=${1:-"$(dirname "$0")"}
 if [ "$#" -gt 1 ] || [ "${workspace#-}" != "$workspace" ]; then
-  echo "Usage: ./setup-codex [--business-only] [dossier]" >&2
+  echo "Usage: ./setup-codex [--business-only] [directory]" >&2
   exit 1
 fi
 mkdir -p "$workspace/.codex"
@@ -24,7 +24,7 @@ trap 'rm -f "$tmp"' EXIT
 server() {
   token=$(docker compose exec -T forge printenv "$2")
   case "$token" in
-    ''|*[!a-zA-Z0-9._~+/=-]*) echo "Jeton invalide pour $1" >&2; exit 1 ;;
+    ''|*[!a-zA-Z0-9._~+/=-]*) echo "Invalid token for $1" >&2; exit 1 ;;
   esac
   printf '[mcp_servers.%s]\nurl = "http://%s%s"\nhttp_headers = { Authorization = "Bearer %s" }\n' "$1" "$address" "$3" "$token"
 }
@@ -37,7 +37,7 @@ if [ -f "$config" ]; then
     !block && /^[[:space:]]*\[mcp_servers\.forge_(admin|business)[.\]]/ { exit 1 }
     !block { print }
     END { if (block) exit 1 }
-  ' "$config" > "$tmp" || { echo "Configuration Forge en conflit dans $config." >&2; exit 1; }
+  ' "$config" > "$tmp" || { echo "Forge configuration conflict in $config." >&2; exit 1; }
 fi
 {
   echo '# BEGIN Forge MCP'
@@ -52,4 +52,4 @@ if [ "$workspace" != "$PWD" ]; then
   grep -qxF '/config.toml' "$ignore" 2>/dev/null || printf '\n/config.toml\n' >> "$ignore"
 fi
 mv "$tmp" "$config"
-echo "Forge ($address) — ouvrir $workspace dans Codex et vérifier /mcp."
+echo "Forge ($address) — open $workspace in Codex and verify /mcp."

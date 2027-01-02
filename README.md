@@ -1,81 +1,80 @@
 # Forge 0.3
 
-Un agent de codage construit une application métier via MCP. Il envoie un changement qui crée des
-tables PostgreSQL et installe des actions TypeScript. Les utilisateurs peuvent appeler les actions
-exposées dès la validation de la transaction.
+A coding agent builds a business application via MCP. It sends a change that creates
+PostgreSQL tables and installs TypeScript actions. Users can call the exposed
+actions as soon as the transaction is committed.
 
-## Créer une application avec Codex
+## Create an application with Codex
 
-Depuis le clone de Forge, avec Docker Compose et OpenSSL, lancer
+From the Forge clone, with Docker Compose and OpenSSL, run
 
 ```sh
-./setup-codex ../mon-crm
+./setup-codex ../my-crm
 ```
 
-Ouvrir `../mon-crm` comme projet de confiance dans Codex, démarrer une conversation et demander
+Open `../my-crm` as a trusted project in Codex, start a conversation and ask
 
-> Utilise Forge pour créer un CRM avec des clients et des notes d’intervention. Je veux pouvoir
-> chercher par mot-clé dans les notes.
+> Use Forge to create a CRM with customers and intervention notes. I want to be able
+> to search by keyword in the notes.
 
-Le script démarre Forge et configure les deux connexions MCP du dossier. `forge_admin` sert à
-construire l’application et `forge_business` à l’utiliser. Sans dossier, le script configure le
+The script starts Forge and configures the folder's two MCP connections. `forge_admin` is used to
+build the application and `forge_business` to use it. Without a folder, the script configures the
 clone.
 
-Pour utiliser le même CRM avec le seul accès métier, lancer
-`./setup-codex --business-only ../metier` et ouvrir `../metier` dans Codex. Cette option limite les
-connexions MCP du projet. Une personne ayant accès à Docker ou au fichier `.env` du serveur peut
-toujours récupérer le jeton admin.
+To use the same CRM with business access only, run
+`./setup-codex --business-only ../business` and open `../business` in Codex. This option limits the
+project's MCP connections. A person with access to Docker or the server's `.env` file can
+still retrieve the admin token.
 
-Le script peut être relancé. Il actualise les URL et jetons dans `.codex/config.toml` sans modifier
-la configuration globale de Codex. Après une mise à jour des URL, le relancer et ouvrir une nouvelle
-conversation.
+The script can be run again. It refreshes the URLs and tokens in `.codex/config.toml` without modifying
+Codex's global configuration. After a URL update, run it again and open a new conversation.
 
-## Connecter un autre client MCP
+## Connect another MCP client
 
-Pour démarrer le serveur seul, lancer `./start`. Il crée `.env` au premier démarrage. Ouvrir
-[Forge](http://127.0.0.1:8787/) et saisir le jeton du rôle voulu. La page affiche les URL de ce rôle
-et permet de copier une URL seule ou la configuration Codex complète, jeton inclus. Le jeton reste
-dans la mémoire de la page jusqu’à la déconnexion ou au rechargement. La déconnexion ne vide pas le
-presse-papiers et ne révoque pas le jeton.
+To start the server alone, run `./start`. It creates `.env` on first startup. Open
+[Forge](http://127.0.0.1:8787/) and enter the token for the desired role. The page shows that role's
+URLs and lets you copy a single URL or the full Codex configuration, token included. The token stays
+in the page's memory until logout or reload. Logging out does not clear the
+clipboard and does not revoke the token.
 
-Pour une connexion manuelle, utiliser l’en-tête `Authorization: Bearer <jeton>`.
+For a manual connection, use the `Authorization: Bearer <token>` header.
 
-| Usage                  | URL HTTP     | URL SSE          | Jeton dans `.env` |
-| ---------------------- | ------------ | ---------------- | ----------------- |
-| Utiliser l’application | `/mcp`       | `/sse/mcp`       | `BUSINESS_TOKEN`  |
-| Modifier l’application | `/admin/mcp` | `/sse/admin/mcp` | `ADMIN_TOKEN`     |
+| Usage                  | HTTP URL     | SSE URL          | Token in `.env` |
+| ---------------------- | ------------ | ---------------- | --------------- |
+| Use the application    | `/mcp`       | `/sse/mcp`       | `BUSINESS_TOKEN`  |
+| Modify the application | `/admin/mcp` | `/sse/admin/mcp` | `ADMIN_TOKEN`     |
 
-En local, l’URL métier est `http://127.0.0.1:8787/mcp`. Pour un téléphone, il faut un serveur
-accessible en HTTPS et un client compatible avec les jetons Bearer. Utiliser uniquement l’URL
-métier, par exemple `https://crm.example.com/mcp`, et le jeton métier. Par défaut, Docker publie
-Forge uniquement sur la machine locale.
+Locally, the business URL is `http://127.0.0.1:8787/mcp`. For a phone, you need a server
+reachable over HTTPS and a client compatible with Bearer tokens. Use only the
+business URL, for example `https://crm.example.com/mcp`, and the business token. By default, Docker publishes
+Forge only on the local machine.
 
-Conserver `.env` et `.codex/config.toml` privés. Réserver l’administration à un agent de confiance.
-Ce POC exécute une seule instance par base, avec des appels sérialisés. `docker compose down` arrête
-les services en conservant les données.
+Keep `.env` and `.codex/config.toml` private. Reserve administration to a trusted agent.
+This POC runs a single instance per database, with serialized calls. `docker compose down` stops
+the services while keeping the data.
 
-## Héberger sur Coolify
+## Host on Coolify
 
-Créer une application depuis ce dépôt Git avec la stratégie Docker Compose et le seul fichier
-`/compose.yaml`. Le fichier `compose.override.yaml` publie le port pour le développement local.
-Utiliser une application par client, avec trois valeurs distinctes générées chacune par
-`openssl rand -hex 32` pour `POSTGRES_PASSWORD`, `ADMIN_TOKEN` et `BUSINESS_TOKEN`. Conserver ces
-valeurs lors des redéploiements.
+Create an application from this Git repository with the Docker Compose strategy and the only file
+`/compose.yaml`. The `compose.override.yaml` file publishes the port for local development.
+Use one application per customer, with three distinct values each generated by
+`openssl rand -hex 32` for `POSTGRES_PASSWORD`, `ADMIN_TOKEN` and `BUSINESS_TOKEN`. Keep these
+values across redeployments.
 
-Associer le domaine HTTPS au service `forge` sur le port interne `8787`. Déployer, puis ouvrir le
-domaine et saisir un jeton. Transmettre uniquement le jeton métier aux utilisateurs de
-l’application. Le contrôle Docker appelle `GET /health`. Cette route publique renvoie un corps vide
-et le statut `200` si Forge peut lire le registre PostgreSQL en trois secondes, sinon `503`.
+Associate the HTTPS domain with the `forge` service on internal port `8787`. Deploy, then open the
+domain and enter a token. Pass only the business token to the application's users.
+The Docker healthcheck calls `GET /health`. This public route returns an empty body
+and status `200` if Forge can read the PostgreSQL registry within three seconds, otherwise `503`.
 
-## Premier changement
+## First change
 
-Lire `app.describe`. La réponse contient un guide du moteur avec un exemple complet. Sur une
-application vide, `head` vaut `null`. Envoyer ces arguments à `changes.push` sur la connexion
-d’administration.
+Read `app.describe`. The response contains an engine guide with a complete example. On an
+empty application, `head` is `null`. Send these arguments to `changes.push` on the
+administration connection.
 
 ```json
 {
-  "id": "001_devis",
+  "id": "001_quote",
   "parent": null,
   "operations": [
     {
@@ -85,7 +84,7 @@ d’administration.
     {
       "op": "action.put",
       "name": "create_quote",
-      "description": "Créer un devis en centimes",
+      "description": "Create a quote in cents",
       "inputSchema": {
         "type": "object",
         "properties": { "totalCents": { "type": "integer", "minimum": 1 } },
@@ -99,43 +98,43 @@ d’administration.
 }
 ```
 
-Sur la connexion métier, deux outils sont disponibles dès le début de la conversation.
-`actions.list` retourne les actions exposées et leurs schémas à jour. Appeler `actions.run` avec
-`{"name":"create_quote","input":{"totalCents":50000}}` pour obtenir l’identifiant du devis et son
-montant. Si le client affiche déjà `create_quote`, on peut aussi l’appeler directement avec
+On the business connection, two tools are available from the start of the conversation.
+`actions.list` returns the exposed actions and their up-to-date schemas. Call `actions.run` with
+`{"name":"create_quote","input":{"totalCents":50000}}` to get the quote's identifier and its
+amount. If the client already shows `create_quote`, you can also call it directly with
 `{"totalCents":50000}`.
 
-- Chaque changement indique le dernier `head` comme `parent`. Une erreur annule tout le lot.
-  Renvoyer le même changement avec le même identifiant est sans effet.
-- `sql.migrate` exécute un script PostgreSQL dans la transaction du changement. Définir les tables,
-  index, contraintes et fonctions dans `public`. Forge gère la transaction et conserve son journal
-  dans `forge._changes`.
-- `action.put` remplace une action. Décrire ses arguments avec `inputSchema` (JSON Schema), et
-  éventuellement sa réponse avec `outputSchema`. Elle reste privée si `exposed` est absent ou faux.
-  Les noms `actions_list` et `actions_run` sont réservés. `app.describe` avec
-  `{"name":"create_quote"}` renvoie aussi sa source.
-- `await db.query(sql, params)` renvoie un tableau de lignes. Utiliser une instruction par appel et
-  `RETURNING` pour lire les valeurs écrites. Lier les valeurs à `$1`, `$2`, etc. avec des chaînes,
-  nombres, booléens ou `null`. Les valeurs `numeric` sont renvoyées en chaînes. Un appel à
-  `await actions.autre(input)` partage la transaction et le délai de 1,5 seconde. Lever une erreur
-  annule les écritures. Une action avec `annotations.readOnlyHint` à `true` démarre une transaction
-  en lecture seule.
-- `app.instructions` définit le champ `text` transmis aux clients métier à la connexion.
-- `changes.list` renvoie le journal dans l’ordre, éventuellement après un identifiant avec
-  `{"after":"001_devis"}`. Pour reconstruire l’application, soumettre chaque changement à
-  `changes.push` sur une base vide. Les données métier restent sur l’instance d’origine.
+- Each change indicates the last `head` as `parent`. An error cancels the whole batch.
+  Resending the same change with the same identifier has no effect.
+- `sql.migrate` runs a PostgreSQL script within the change's transaction. Define tables,
+  indexes, constraints and functions in `public`. Forge manages the transaction and keeps its log
+  in `forge._changes`.
+- `action.put` replaces an action. Describe its arguments with `inputSchema` (JSON Schema), and
+  optionally its response with `outputSchema`. It stays private if `exposed` is absent or false.
+  The names `actions_list` and `actions_run` are reserved. `app.describe` with
+  `{"name":"create_quote"}` also returns its source.
+- `await db.query(sql, params)` returns an array of rows. Use one statement per call and
+  `RETURNING` to read written values. Bind values to `$1`, `$2`, etc. with strings,
+  numbers, booleans or `null`. `numeric` values are returned as strings. A call to
+  `await actions.other(input)` shares the transaction and the 1.5 second timeout. Raising an error
+  cancels the writes. An action with `annotations.readOnlyHint` set to `true` starts a
+  read-only transaction.
+- `app.instructions` defines the `text` field sent to business clients on connection.
+- `changes.list` returns the log in order, optionally after an identifier with
+  `{"after":"001_quote"}`. To rebuild the application, submit each change to
+  `changes.push` on an empty database. Business data stays on the original instance.
 
 ## PostgreSQL
 
-Utiliser une instance PostgreSQL dédiée par application. Le compte de démarrage de `DATABASE_URL`
-provisionne deux rôles de connexion distincts. Le rôle admin crée le schéma et exécute les
-migrations. Le rôle métier peut lire et écrire dans les tables créées dans `public` par ces
-migrations. Lors d’une reprise de tables existantes, transférer leur propriété au rôle admin et
-accorder au rôle métier les droits de lecture, écriture et utilisation des séquences. Le journal de
-Forge 0.2 utilise un format différent. La version 0.3 démarre avec un nouveau journal.
+Use a dedicated PostgreSQL instance per application. The startup account in `DATABASE_URL`
+provisions two distinct connection roles. The admin role creates the schema and runs the
+migrations. The business role can read and write in the tables created in `public` by these
+migrations. When taking over existing tables, transfer their ownership to the admin role and
+grant the business role read, write and sequence usage rights. The Forge 0.2 log uses a
+different format. Version 0.3 starts with a new log.
 
-## Vérifier
+## Verify
 
-Avec Deno 2.9.9 et `TEST_DATABASE_URL` pointant vers une base PostgreSQL 17 de test avec les droits
-de création de bases et de rôles, exécuter `deno task test`. Le [scénario MCP](tests/erp_test.js)
-ajoute des acomptes à un devis existant, vérifie le solde et rejoue le journal.
+With Deno 2.9.9 and `TEST_DATABASE_URL` pointing to a test PostgreSQL 17 database with database
+and role creation rights, run `deno task test`. The [MCP scenario](tests/erp_test.js)
+adds deposits to an existing quote, checks the balance and replays the log.
