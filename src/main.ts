@@ -5,6 +5,11 @@ import { runAction } from "./runtime.ts";
 import { mcp } from "./mcp.ts";
 import page from "./index.html" with { type: "text" };
 
+const ACTION_TIMEOUT_MS = Number(Deno.env.get("ACTION_TIMEOUT_MS") ?? 1500);
+if (!Number.isInteger(ACTION_TIMEOUT_MS) || ACTION_TIMEOUT_MS <= 0) {
+  throw Error("ACTION_TIMEOUT_MS must be a positive integer");
+}
+
 export async function forge(
   sql: postgres.Sql,
   adminToken: string,
@@ -58,7 +63,7 @@ export async function forge(
           ? "isolation level repeatable read, read only"
           : "";
         return await runtime.begin(mode, async (tx) => {
-          await tx`set local statement_timeout = '1500ms'`;
+          await tx.unsafe(`set local statement_timeout = '${ACTION_TIMEOUT_MS}ms'`);
           const result = await runAction(
             action,
             input,

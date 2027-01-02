@@ -1,5 +1,10 @@
 import type { Invocation, WorkerMessage } from "./worker.ts";
 
+const ACTION_TIMEOUT_MS = Number(Deno.env.get("ACTION_TIMEOUT_MS") ?? 1500);
+if (!Number.isInteger(ACTION_TIMEOUT_MS) || ACTION_TIMEOUT_MS <= 0) {
+  throw Error("ACTION_TIMEOUT_MS must be a positive integer");
+}
+
 type Resolve = (name: string, input: unknown) => { code: string; input: Record<string, unknown> };
 type Database = (sql: string, params: unknown[]) => Promise<unknown>;
 
@@ -23,10 +28,10 @@ async function execute(invocation: Invocation, host?: { resolve: Resolve; db: Da
   });
   const { port1, port2 } = new MessageChannel();
   const result = Promise.withResolvers<unknown>();
-  const deadline = performance.now() + 1500;
+  const deadline = performance.now() + ACTION_TIMEOUT_MS;
   let active = true;
   const timeout = () => result.reject(new Error("execution timeout"));
-  const timer = setTimeout(timeout, 1500);
+  const timer = setTimeout(timeout, ACTION_TIMEOUT_MS);
 
   try {
     worker.onerror = (event) => {
